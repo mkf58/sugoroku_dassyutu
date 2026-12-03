@@ -29,5 +29,14 @@ jobs:
         run: |
           # クリーン環境で class_name をスキャン・認識させるためエディタ初期化を実行
           godot --headless --path 実装コード --editor --quit || true
-          # 単体テストスイートの実行
-          godot --headless --path 実装コード -s tests/test_runner.gd
+          # 単体テストスイートの実行（固まった場合は120秒で打ち切る）
+          set +e
+          timeout 120 godot --headless --path 実装コード -s tests/test_runner.gd 2>&1 | tee test_output.txt
+          status=${PIPESTATUS[0]}
+          set -e
+          # 実行時エラー・パースエラーで止まったテストは失敗として数えられないため、ここで失敗扱いにする
+          if grep -q "SCRIPT ERROR" test_output.txt; then
+            echo "SCRIPT ERROR found: a test stopped midway"
+            exit 1
+          fi
+          exit $status

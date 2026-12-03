@@ -11,10 +11,10 @@
 | :--- | :--- | :--- | :--- |
 | **UT-BOARD** | `GridBoard` | マス登録、隣接接続、最短経路探索(BFS)、出目折り返し到達判定、障害物回避到達判定、直線走査、視界 | `実装コード/tests/test_grid_board.gd` |
 | **UT-STEP** | `TurnManager` | 1歩ごとの接触判定（即死・少女殺害・潜行やり過ごし）、水トラップ即停止、特殊マス停止解決 | `実装コード/tests/test_step_movement.gd` |
-| **UT-ENEMY** | `TurnManager` | 魔女追跡ターゲット選定優先順位、全員潜行時の初期位置移動、魔女水トラップ即停止、スタン処理 | `実装コード/tests/test_enemy_ai.gd` |
+| **UT-ENEMY** | `TurnManager` | 魔女追跡ターゲット選定優先順位、全員潜行時の初期位置移動、行動できる魔女の抽出、移動経路（最大歩数）、1歩ごとの水罠停止・接触判定 | `実装コード/tests/test_enemy_ai.gd` |
 | **UT-MAGIC** | `TurnManager` | 4属性魔法（炎撃破、水トラップ生成、風吹っ飛ばし、土潜行・スタン）、詠唱制約、祈る潜行維持 | `実装コード/tests/test_magic_system.gd` |
 | **UT-TURN** | `TurnManager` | ターン進行ライフサイクル、少女死亡後3ターン復活、エネミー復活、行動選択制約 | `実装コード/tests/test_turn_lifecycle.gd` |
-| **UT-ITEM** | `ItemData` / Inventory | 固定出目ダイス（1〜6の賽）モデル整合性、インベントリ追加・消費・スタック処理 | `実装コード/tests/test_inventory_items.gd` |
+| **UT-ITEM** | `Inventory` / `SaveData` | 固定出目ダイス（1〜6の賽）の生成、所持品への追加・使用（ID指定）・宝箱入手、不正操作の防御、初期所持品 | `実装コード/tests/test_inventory_items.gd` |
 
 ---
 
@@ -37,6 +37,8 @@
 | **境界値** | **UT-BOARD-B02** | `test_reachable_cells_odd_vs_even_turnaround` | 直線盤面、出目 1（奇数） vs 出目 2（偶数） | 奇数出目では現在地停止不可、偶数出目でのみ現在地停止可能であること |
 | **境界値** | **UT-BOARD-B03** | `test_reachable_cells_blocked_by_obstacles` | 唯一の通路に障害物（未潜行魔女）が配置されている | 障害物マスおよびその先のマスが除外され、到達可能マス集合が0件となること |
 | **デシジョン** | **UT-BOARD-D01** | `test_find_path_detours_obstacles` | メインストリートと迂回路がある盤面（下記テーブル参照） | 障害物マスを回避し、迂回路を経由する安全な経路が算出されること |
+| **準正常系** | **UT-BOARD-E04** | `test_line_of_sight_blocked` | 間に障害物・通路の切れ目・斜めの位置関係 | 視界は通らない。障害物の手前・同じマスは通る。最遠マス走査も通路の切れ目で止まる |
+| **正常系** | **UT-BOARD-N06** | `test_cell_data_round_trip` | 接続・イベントID・消費済み・イベント引数を持つマスを JSON 経由で辞書変換 | すべての項目が元どおりに復元される |
 
 #### 【デシジョンテーブル：UT-BOARD-D01 迂回経路探索】
 | 条件項目 | ケース1（直進安全） | ケース2（迂回路回避） | ケース3（完全閉塞） |
@@ -62,6 +64,7 @@
 | **境界値** | **UT-STEP-B01** | `test_step_first_step_overlap_with_witch` | 出目 3 の 1歩目で魔女マスに侵入 | 残歩数が残っていても即座に接触判定（`GAME_OVER`）が発動すること |
 | **境界値** | **UT-STEP-B02** | `test_step_final_step_on_water_trap` | 残り歩数 0（最終歩）で水トラップに進入 | 通常到着ではなく水トラップ停止（`WATER_TRAP_STOP`）として処理されること |
 | **デシジョン** | **UT-STEP-D01** | `test_realtime_enemy_contact_decision` | ユニット種別 × 潜行状態 × 接触対象（下記テーブル参照） | 即時ゲームオーバー／少女殺害／やり過ごし成功の分岐 |
+| **デシジョン** | **UT-STEP-D02** | `test_return_to_start_capture_decision` | 振り出しに戻った先（初期位置）に魔女がいる（下記テーブル参照） | 1歩ごとの接触判定と同じく捕縛される（PLAN.md A101） |
 
 #### 【デシジョンテーブル：UT-STEP-D01 リアルタイム接触判定】
 | 操作ユニット | 潜行状態 (`is_burrowed`) | 進入マスの状態 | 戻り値ステータス | フェーズ / 状態変化 |
@@ -74,6 +77,18 @@
 
 ---
 
+#### 【デシジョンテーブル：UT-STEP-D02 振り出しに戻った先の捕縛判定】
+
+| # | キャラ | 潜行 | 初期位置の魔女 | 結果 |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | 主人公 | 地上 | 通常 | ゲームオーバー |
+| 2 | 少女 | 地上 | 通常 | 倒される（`unit_killed`） |
+| 3 | 少女 | 潜行中 | 通常 | やり過ごし |
+| 4 | 主人公 | 地上 | スタン中 | 無事 |
+| 5 | 主人公 | 地上 | 撃破中 | 無事 |
+
+移動（`step_unit`）で振り出しマスに止まった場合も同じ判定になること。
+
 ### 2.3 UT-ENEMY：魔女ターゲット選定・追跡・トラップ停止 (`test_enemy_ai.gd`)
 
 | 区分 | テスト項目ID | テスト関数名 | 入力・事前条件 | 期待される判定・処理結果 |
@@ -81,12 +96,15 @@
 | **正常系** | **UT-ENEMY-N01** | `test_witch_targets_nearest_unburrowed_unit` | 距離5の主人公、距離2の炎の少女（未潜行） | 最短距離の炎の少女 (`GIRL_FIRE`) が選定されること |
 | **正常系** | **UT-ENEMY-N02** | `test_witch_targets_hero_on_equal_distance` | 距離2の主人公、距離2の炎の少女（同距離） | タイブレーク優先順位に従い主人公 (`HERO`) が選定されること |
 | **正常系** | **UT-ENEMY-N03** | `test_witch_returns_to_initial_when_all_burrowed` | 生存味方全員が地中潜行中（`is_burrowed == true`） | ターゲットが `null` となり、初期配置マスへ向かうこと |
-| **正常系** | **UT-ENEMY-N04** | `test_witch_stops_immediately_on_water_trap` | 魔女の移動経路上に `WATER_TRAP` マスが存在 | 魔女も水マス進入の瞬間に即時停止し、残歩数が破棄されること |
-| **正常系** | **UT-ENEMY-N05** | `test_witch_stun_skips_turn` | 魔女の `stun_turns == 1` | 移動せず待機し、`stun_turns` が 0 に減少すること |
+| **正常系** | **UT-ENEMY-N04** | `test_witch_stops_immediately_on_water_trap` | 主人公へ向かう経路の1歩目に `WATER_TRAP` マス | `plan_enemy_path` が2歩の経路を返し、`step_enemy` が1歩目で `WATER_TRAP_STOP` を返す（魔女は水罠のマスで止まる） |
+| **正常系** | **UT-ENEMY-N05** | `test_active_enemies_exclude_stunned` | 通常・スタン中・撃破中の魔女が1体ずつ | `get_active_enemies` は通常の魔女だけを返す |
 | **準正常系** | **UT-ENEMY-E01** | `test_witch_target_no_survivors` | 全味方ユニットが死亡中 | 例外をスローせず安全に `null` が返却されること |
 | **境界値** | **UT-ENEMY-B01** | `test_witch_target_zero_distance` | 魔女と味方が同一座標に配置 | 距離 0 として正しく最短ターゲットに選定されること |
-| **境界値** | **UT-ENEMY-B02** | `test_witch_stun_counter_decrement` | `stun_turns = 1` の魔女がターン経過 | 1から0へ遷移し、次ターンから移動可能へ復帰すること |
+| **境界値** | **UT-ENEMY-B02** | `test_witch_path_step_limit` | 主人公までの距離 5 / 3 / 2 / 1 / 0 | 経路の要素数（出発点を含む）は 3 / 3 / 3 / 2 / 1（最大 `ENEMY_STEPS` = 2 歩） |
 | **デシジョン** | **UT-ENEMY-D01** | `test_witch_target_selection_decision_table` | 生存・潜行・距離・属性優先度（下記テーブル参照） | 厳格なルールに基づく追跡ターゲット選定 |
+| **正常系** | **UT-ENEMY-N06** | `test_witch_path_returns_to_initial` | 味方が全員潜行中で、魔女が初期位置から離れている | 初期位置へ向かう2歩の経路を返し、その経路を `CONTINUE` で進める |
+| **準正常系** | **UT-ENEMY-E02** | `test_witch_move_invalid_input` | 魔女 null・盤面なし・主人公までの通路なし | `ERROR`／空の経路を返しクラッシュしない（魔女は動かない）。通路がなければ出発点だけを返す |
+| **デシジョン** | **UT-ENEMY-D02** | `test_witch_step_contact_decision` | キャラ種別 × 潜行 × 移動先の水罠（下記テーブル参照） | 魔女の1歩の判定結果 |
 
 #### 【デシジョンテーブル：UT-ENEMY-D01 ターゲット選定優先順位】
 | 候補ユニット | 生存状態 | 潜行状態 | 魔女からの距離 | 属性優先度 | 判定結果 |
@@ -101,6 +119,17 @@
 
 ---
 
+#### 【デシジョンテーブル：UT-ENEMY-D02 魔女の1歩の接触判定】
+
+| # | 移動先にいるキャラ | 潜行 | 移動先が水罠 | result | キャラ | ゲームオーバー |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | 主人公 | 地上 | いいえ | `GAME_OVER` | - | する |
+| 2 | 主人公 | 潜行中 | いいえ | `CONTINUE` | やり過ごし | しない |
+| 3 | 少女 | 地上 | いいえ | `GIRL_DIED` | 倒される | しない |
+| 4 | 少女 | 潜行中 | いいえ | `CONTINUE` | やり過ごし | しない |
+| 5 | なし | - | いいえ | `CONTINUE` | - | しない |
+| 6 | 少女 | 地上 | はい | `WATER_TRAP_STOP` | 無事（水罠が先に判定される。現行仕様） | しない |
+
 ### 2.4 UT-MAGIC：4属性魔法効果・制約・潜行継続 (`test_magic_system.gd`)
 
 | 区分 | テスト項目ID | テスト関数名 | 入力・事前条件 | 期待される判定・処理結果 |
@@ -114,7 +143,7 @@
 | **準正常系** | **UT-MAGIC-E02** | `test_magic_fails_when_already_acted` | 既に行動済みユニット（`has_acted == true`）で詠唱 | 詠唱拒否（戻り値 `false`） |
 | **準正常系** | **UT-MAGIC-E03** | `test_magic_fails_caster_not_found` | 未登録のキャラクターIDで詠唱 | 詠唱拒否（戻り値 `false`） |
 | **準正常系** | **UT-MAGIC-E04** | `test_fire_magic_fails_no_target` | 対象座標に魔女が存在しない | 詠唱失敗（戻り値 `false`） |
-| **境界値** | **UT-MAGIC-B01** | `test_fire_magic_range_boundary` | 距離 2（境界内） vs 距離 3（境界外） | 距離2は成功、距離3は失敗すること |
+| **境界値** | **UT-MAGIC-B01** | `test_fire_magic_range_boundary` | 距離 2（境界内） vs 距離 3（境界外）。射程は `TurnManager.FIRE_RANGE`（2） | 距離3は失敗（魔女は生存、詠唱者は未行動のまま）、距離2は成功すること |
 | **正常系** | **UT-MAGIC-N06** | `test_water_trap_targets_normal_cells_only` | 全マス種別を並べた盤面で設置可能マスを取得し、魔女のいるNORMALマスへ詠唱 | 設置可能マスは NORMAL のみ（足元・魔女のいるマスを含む）。指定マスだけが `WATER_TRAP` になり、足元は変化しない |
 | **準正常系** | **UT-MAGIC-E05** | `test_water_magic_fails_on_special_cell` | EXIT・EVENT・+2・戻る・休み・もう1回・設置済み水罠の各マスへ詠唱 | 詠唱失敗（`false`）、マス種別は不変、詠唱者は未行動のまま |
 | **準正常系** | **UT-MAGIC-E06** | `test_water_magic_fails_on_missing_cell` | 盤面にない座標への詠唱／未登録の詠唱者 | 詠唱失敗、詠唱者は未行動のまま。未登録の詠唱者は設置可能マスが空 |
@@ -130,6 +159,9 @@
 | **境界値** | **UT-MAGIC-B04** | `test_earth_range_boundary` | 射程（`EARTH_RANGE = 6`）で距離6と距離7の魔女 | 距離6は対象可、距離7は対象外。距離0の自分自身は対象可 |
 | **準正常系** | **UT-MAGIC-E09** | `test_earth_cannot_stun_consecutively` | スタン→2回のターン終了で解除→解除直後のターン→さらに1ターン後、および撃破 | 解除直後のターンは対象外・詠唱失敗（味方への詠唱は可）。その次のターンから再びスタンできる。撃破でスタン・再スタン不可はリセット |
 | **正常系** | **UT-MAGIC-N10** | `test_stunned_witch_is_harmless` | スタン中の魔女のマスへ1歩移動／停止、風魔術で飛ばしたキャラの進路にスタン中の魔女 | 捕まらずに通過・停止できる。風魔術でもぶつからず、そのマスに着地できる |
+| **正常系** | **UT-MAGIC-N11** | `test_fire_defeats_stunned_witch` | 土でスタンさせた魔女を炎で撃破し、ターン終了を2回 | 撃破できる。スタンは消え、2ターン後にスタンなし・再スタン不可なしで復活 |
+| **デシジョン** | **UT-MAGIC-D03** | `test_wind_witch_onto_water_trap` | 風で魔女を水罠のマスへ飛ばし、次の魔女の1歩 | 水罠の上に着地（水罠は残る）。次の移動は足元の水罠で止まらず出ていける |
+| **デシジョン** | **UT-MAGIC-D04** | `test_wind_into_stunned_witch_then_stun_ends` | スタン1の魔女のマスへ風で少女を飛ばし、ターン終了 | 着地時は無事。スタンが解けた瞬間に捕まる |
 
 #### 【デシジョンテーブル：UT-MAGIC-D01 土魔法の効果分岐】
 | 対象 | 対象の潜行状態 | 詠唱者の潜行状態 | 魔女のスタンターン (`stun_turns`) | 備考 |
@@ -159,6 +191,7 @@
 | **準正常系** | **UT-TURN-E01** | `test_select_character_fails_when_dead` | 死亡中ユニットを選択 | 選択拒否（戻り値 `false`） |
 | **準正常系** | **UT-TURN-E02** | `test_select_character_fails_when_acted` | 行動済みユニットを選択 | 選択拒否（戻り値 `false`） |
 | **準正常系** | **UT-TURN-E03** | `test_select_character_fails_when_skipped` | 1回休み（`is_skipped == true`）のユニットを選択 | 選択拒否（戻り値 `false`） |
+| **準正常系** | **UT-TURN-E04** | `test_select_character_fails_not_found` | 登録されていないキャラクターIDを選択 | 選択拒否（戻り値 `false`） |
 | **正常系** | **UT-TURN-N04** | `test_multiple_allies_sequential_action` | 主人公行動後に未行動の少女が存在 | 主人公が選択不可になり、少女が選択可能。次ターンで両者リセット |
 | **正常系** | **UT-TURN-N05** | `test_girl_death_during_step_movement` | 少女が魔女のいるマスへ1歩侵入 | 戻り値 `GIRL_DIED`、少女のみ死亡（カウント3）、ゲームオーバーにならない |
 | **境界値** | **UT-TURN-B01** | `test_revive_exact_turn_boundary` | 復活カウント 1（前ターン） vs 0（完了時） | カウント1では依然死亡、0になった瞬間に完全復活 |
@@ -168,6 +201,8 @@
 | **正常系** | **UT-TURN-N08** | `test_stun_decrements_on_turn_end` | スタン1の魔女でターン終了を2回 | 1回目で0になり、2回目も0のまま（負にならない） |
 | **正常系** | **UT-TURN-N10** | `test_earth_stun_lasts_two_enemy_turns` | 土魔術で魔女をスタンさせてターン終了を2回 | 2→1→0。1回目のターン終了後（次のプレイヤーターン）も無害、解除後は捕縛判定あり |
 | **正常系** | **UT-TURN-N09** | `test_stun_end_captures_unit_on_same_cell` | スタンが解ける魔女と同じマスに少女／潜行中の少女／主人公、スタン2の魔女と同じマスに少女 | 解けた瞬間に地上の少女は捕縛、潜行中はやり過ごし、主人公はゲームオーバー。スタンが残る間は捕縛しない |
+| **デシジョン** | **UT-TURN-D02** | `test_girl_revive_onto_witch_decision` | 少女が復活する初期位置に、通常の魔女／スタン中の魔女／魔女なし | 通常の魔女なら復活した瞬間に再び捕まる（カウント3、`unit_killed` 発行、ゲームオーバーにならない。PLAN.md A101）。スタン中・魔女なしなら無事に復活 |
+| **正常系** | **UT-TURN-N11** | `test_skipped_unit_consumes_turn` | 1回休みのユニットでターン終了を2回 | 1回目の後は休みが消化され行動済み（選択不可）、2回目の後は行動・選択できる |
 
 #### 【デシジョンテーブル：UT-TURN-D01 魔女復活時の捕縛判定】
 | Case | 魔女の状態 | キャラの位置 | キャラの潜行状態 | 結果 |
@@ -183,10 +218,12 @@
 
 | 区分 | テスト項目ID | テスト関数名 | 入力・事前条件 | 期待される判定・処理結果 |
 | :--- | :--- | :--- | :--- | :--- |
-| **正常系** | **UT-ITEM-N01** | `test_fixed_dice_items_model` | 「1の賽」〜「6の賽」の辞書データ定義 | それぞれ値 1〜6 を保持し、種別が `FIXED_DICE` であること |
-| **正常系** | **UT-ITEM-N02** | `test_inventory_add_and_consume` | インベントリへの追加、および `pop_at` による消費 | 指定インデックスのアイテムが取り出され、インベントリ残数が正しく減少 |
-| **境界値** | **UT-ITEM-B01** | `test_dice_value_boundaries` | 最小出目（1の賽: `value=1`）および最大出目（6の賽: `value=6`） | 境界値が正しく設定・保持されること |
-| **境界値** | **UT-ITEM-B02** | `test_inventory_empty_to_populated` | 所持数 0 個 → 1 個追加 → 消費で 0 個 | インベントリ要素数の整合性が担保されること |
+| **正常系** | **UT-ITEM-N01** | `test_fixed_dice_items_model` | `Inventory.make_fixed_dice(1〜6)`、ID指定、同じ値で2回生成 | 値・名称（「Nの賽」）・種別 `FIXED_DICE` が正しい。ID指定が効き、自動IDは重ならない |
+| **正常系** | **UT-ITEM-N02** | `test_inventory_add_and_consume` | 3個追加し、真ん中の賽を `take_item` で使用 | 指定IDの賽だけが取り出され、残りは順番どおり残る |
+| **境界値** | **UT-ITEM-B01** | `test_dice_value_boundaries` | 値 1・6（境界内）、0・7（範囲外） | 1・6はそのまま、0は1、7は6に丸める |
+| **境界値** | **UT-ITEM-B02** | `test_inventory_empty_to_populated` | 空の所持品で `open_chest`、その賽を使用 | 0 → 1 → 0 個。入手した賽が所持品に入る |
+| **準正常系** | **UT-ITEM-E01** | `test_inventory_invalid_operations` | 存在しないIDの使用、空の辞書・IDのない辞書の追加 | 使用は空の辞書、追加は `false`。所持品は変わらない |
+| **正常系** | **UT-ITEM-N03** | `test_initial_inventory_uses_fixed_dice` | `SaveData.initial_inventory()` | 1の賽1個（ID `DICE_1_INIT`、`make_fixed_dice` と同じ形） |
 
 ---
 

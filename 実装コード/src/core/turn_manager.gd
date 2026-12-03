@@ -17,6 +17,8 @@ signal additional_move_granted(unit_id: String, steps: int)
 signal roll_again_granted(unit_id: String)
 signal returned_to_start_applied(unit_id: String)
 
+## 炎魔術の射程（詠唱者から通路をたどった距離）
+const FIRE_RANGE: int = 2
 ## 水魔術の射程（詠唱者から通路をたどった距離）。-1 は全範囲
 const WATER_TRAP_RANGE: int = -1
 ## 風魔術の射程（詠唱者から対象ユニットまで通路をたどった距離）。-1 は全範囲
@@ -26,7 +28,10 @@ const WIND_DIRECTIONS: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.L
 const EARTH_RANGE: int = 6
 ## 土魔術のスタン時間：詠唱したターンの魔女ターンと、次の魔女ターンの2回休み（その間のプレイヤーターンも無害）
 const EARTH_STUN_TURNS: int = 2
+## 魔女の1ターンの歩数（現状は全魔女が追跡型・2歩固定。行動タイプ実装時に差し替える）
+const ENEMY_STEPS: int = 2
 
+var fire_range: int = FIRE_RANGE
 var water_trap_range: int = WATER_TRAP_RANGE
 var wind_range: int = WIND_RANGE
 var earth_range: int = EARTH_RANGE
@@ -139,6 +144,8 @@ func resolve_stop_cell(character: CharacterData, cell: CellData) -> void:
     elif cell.cell_type == Enums.CellType.RETURN_TO_START:
         character.current_coord = character.initial_coord
         emit_signal("returned_to_start_applied", character.character_id)
+        # 戻った先に魔女がいれば捕まる（PLAN.md A101）
+        _capture_character_if_on_enemy(character)
     elif cell.cell_type == Enums.CellType.SKIP_TURN:
         character.is_skipped = true
     elif cell.cell_type == Enums.CellType.ROLL_AGAIN:
@@ -166,7 +173,10 @@ func execute_magic(character_id: String, element: Enums.ElementType, target_coor
         
     match element:
         Enums.ElementType.FIRE:
-            # 2マス以内の魔女を撃破
+            # 射程（通路をたどった距離 fire_range）以内の魔女を撃破
+            if not _get_cells_in_range(caster.current_coord, fire_range).has(target_coord):
+                DebugLogger.warn("TurnManager.execute_magic", "炎魔術の射程外です", {"coord": target_coord, "range": fire_range})
+                return false
             var target_enemy: EnemyData = null
             for e in enemies.values():
                 if e.is_alive and e.current_coord == target_coord:
@@ -421,6 +431,26 @@ func _resolve_revive_capture(enemy: EnemyData) -> bool:
             emit_signal("unit_killed", c.character_id)
     return false
 
+## ワープ・復活などで移動したキャラが、捕縛判定のある魔女と同じマスにいれば捕まえる（潜行中はやり過ごし）
+## 主人公を捕縛した場合は GAME_OVER へ遷移し true を返す
+func _capture_character_if_on_enemy(character: CharacterData) -> bool:
+    if character == null or not character.is_alive:
+        return false
+    for e in enemies.values():
+        if not e.is_dangerous() or e.current_coord != character.current_coord:
+            continue
+        if character.is_burrowed:
+            emit_signal("burrow_pass_succeeded", character.character_id, e.enemy_id)
+            return false
+        if character.character_id == "HERO":
+            current_phase = Enums.TurnPhase.GAME_OVER
+            emit_signal("game_over_triggered", "魔女のいるマスに戻されて捕縛された")
+            return true
+        character.kill()
+        emit_signal("unit_killed", character.character_id)
+        return false
+    return false
+
 ## 待機・祈る（潜行中は潜行継続）
 func execute_wait(character_id: String) -> void:
     if characters.has(character_id):
@@ -459,11 +489,71 @@ func select_witch_target(enemy: EnemyData) -> CharacterData:
                 
     return best_target
 
+## 魔女ターンに行動できる魔女（生存中かつスタンしていない）。登録順
+func get_active_enemies() -> Array[EnemyData]:
+    var result: Array[EnemyData] = []
+    for e in enemies.values():
+        if e.is_dangerous():
+            result.append(e)
+    return result
+
+## 魔女のこのターンの移動経路（出発点を含み、最大 ENEMY_STEPS 歩）
+## ターゲット（select_witch_target）へ最短経路で近づく。ターゲットがいなければ初期位置へ戻る
+## 動けない場合は出発点だけ（要素数1）を返す。不正な入力では空配列
+func plan_enemy_path(enemy: EnemyData) -> Array[Vector2i]:
+    var result: Array[Vector2i] = []
+    if enemy == null or board == null:
+        DebugLogger.error("TurnManager.plan_enemy_path", "魔女または盤面が未設定です")
+        return result
+    var target = select_witch_target(enemy)
+    var goal: Vector2i = target.current_coord if target else enemy.initial_coord
+    var path = board.find_shortest_path(enemy.current_coord, goal)
+    if path.is_empty():
+        result.append(enemy.current_coord)
+        return result
+    for i in range(min(path.size(), ENEMY_STEPS + 1)):
+        result.append(path[i])
+    return result
+
+## 魔女の1歩の進行とリアルタイム判定
+## 戻り値 result: "CONTINUE" | "WATER_TRAP_STOP"（水罠で停止・残り歩数破棄）| "GAME_OVER"（主人公捕縛）| "GIRL_DIED"（少女捕縛。魔女はそこで止まる）| "ERROR"
+## 判定順は 1. 水罠 2. 地上のキャラとの接触（潜行中はやり過ごし）
+func step_enemy(enemy: EnemyData, to_coord: Vector2i) -> Dictionary:
+    if enemy == null or board == null:
+        DebugLogger.error("TurnManager.step_enemy", "魔女または盤面が未設定です")
+        return {"result": "ERROR"}
+    var from_coord = enemy.current_coord
+    enemy.current_coord = to_coord
+    emit_signal("enemy_step_moved", enemy.enemy_id, from_coord, to_coord)
+
+    # 1. 水魔術トラップ：踏んだ瞬間に停止
+    var cell = board.get_cell(to_coord)
+    if cell and cell.cell_type == Enums.CellType.WATER_TRAP:
+        return {"result": "WATER_TRAP_STOP", "coord": to_coord}
+
+    # 2. 味方ユニットとの接触
+    for c in characters.values():
+        if not c.is_alive or c.current_coord != to_coord:
+            continue
+        if c.is_burrowed:
+            emit_signal("burrow_pass_succeeded", c.character_id, enemy.enemy_id)
+            continue
+        if c.character_id == "HERO":
+            current_phase = Enums.TurnPhase.GAME_OVER
+            emit_signal("game_over_triggered", "魔女に背後から追いつかれた")
+            return {"result": "GAME_OVER", "coord": to_coord}
+        c.kill()
+        emit_signal("unit_killed", c.character_id)
+        return {"result": "GIRL_DIED", "coord": to_coord}
+    return {"result": "CONTINUE", "coord": to_coord}
+
 ## ターン終了・復活カウント更新
 func end_turn_and_advance() -> void:
-    # 少女の復活カウント処理
+    # 少女の復活カウント処理（復活位置に魔女がいれば、復活した瞬間に再び捕まる。PLAN.md A101）
     for c in characters.values():
-        c.tick_revive()
+        if c.tick_revive():
+            if _capture_character_if_on_enemy(c):
+                return
         
     # エネミーの復活カウント処理（復活した瞬間に復活位置のキャラを捕縛判定）
     for e in enemies.values():
