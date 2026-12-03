@@ -197,7 +197,9 @@ func test_witch_step_contact_decision() -> void:
         ["少女・地上", "GIRL_FIRE", false, false, "GIRL_DIED", false, false],
         ["少女・潜行", "GIRL_FIRE", true, false, "CONTINUE", true, false],
         ["誰もいない", "", false, false, "CONTINUE", true, false],
-        ["水罠の上の少女（水罠が先に判定される）", "GIRL_FIRE", false, true, "WATER_TRAP_STOP", true, false],
+        ["水罠の上の少女（接触が先に判定される。PLAN.md A102）", "GIRL_FIRE", false, true, "GIRL_DIED", false, false],
+        ["水罠の上の主人公", "HERO", false, true, "GAME_OVER", true, true],
+        ["水罠の上の潜行中の少女（やり過ごし、魔女は水罠で止まる）", "GIRL_FIRE", true, true, "WATER_TRAP_STOP", true, false],
     ]
     for c in cases:
         var tm = TurnManager.new()
