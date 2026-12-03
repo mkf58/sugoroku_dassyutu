@@ -14,6 +14,8 @@ func run_all() -> void:
     test_reachable_cells_blocked_by_obstacles()
     test_find_path_detours_obstacles()
     test_reachable_cells_and_path_to_exit_with_excess_steps()
+    test_line_of_sight_blocked()
+    test_cell_data_round_trip()
 
 
 ## UT-BOARD-N01: 2点間最短経路探索
@@ -140,3 +142,36 @@ func test_reachable_cells_and_path_to_exit_with_excess_steps() -> void:
     assert_eq(path[-1], Vector2i(2, 0), "UT-BOARD-N05: 経路の終点がEXITマスであること")
     assert_true(board.validate_path(path, 5), "UT-BOARD-N05: 出目余りでもEXITへの経路は有効と判定されること")
 
+## UT-BOARD-E04: 直線視界が通らないケース（障害物・通路の切れ目・斜め）
+func test_line_of_sight_blocked() -> void:
+    var board = make_line_board(4)
+    var obstacles: Array[Vector2i] = [Vector2i(2, 0)]
+    assert_false(board.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(3, 0), obstacles), "UT-BOARD-E04: 間に障害物があると視界は通らない")
+    assert_true(board.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(1, 0), obstacles), "UT-BOARD-E04: 障害物の手前までは通る")
+    assert_true(board.has_clear_line_of_sight(Vector2i(1, 0), Vector2i(1, 0)), "UT-BOARD-E04: 同じマスは通る")
+    assert_false(board.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(1, 1)), "UT-BOARD-E04: 斜めは通らない")
+    var cut = GridBoard.new()
+    for x in range(3):
+        cut.add_cell(CellData.new(Vector2i(x, 0), Enums.CellType.NORMAL))
+    cut.connect_cells(Vector2i(0, 0), Vector2i(1, 0))
+    assert_false(cut.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(2, 0)), "UT-BOARD-E04: 通路が切れていると通らない")
+    assert_eq(cut.find_farthest_linear_cell(Vector2i(0, 0), Vector2i.RIGHT), Vector2i(1, 0), "UT-BOARD-E04: 最遠マスも通路の切れ目で止まる")
+
+## UT-BOARD-N06: マス情報の辞書変換（JSON経由）で内容が保たれる
+func test_cell_data_round_trip() -> void:
+    var c = CellData.new(Vector2i(3, 4), Enums.CellType.EVENT)
+    c.cell_id = 7
+    c.connections[Vector2i.UP] = true
+    c.connections[Vector2i.RIGHT] = true
+    c.event_id = "CHEST_A"
+    c.is_consumed = true
+    c.event_params = {"steps": 2}
+    var r = CellData.from_dict(JSON.parse_string(JSON.stringify(c.to_dict())))
+    assert_eq(r.coord, Vector2i(3, 4), "UT-BOARD-N06: 座標")
+    assert_eq(r.cell_type, Enums.CellType.EVENT, "UT-BOARD-N06: マス種別")
+    assert_eq(r.cell_id, 7, "UT-BOARD-N06: マスID")
+    assert_true(r.connections[Vector2i.UP] and r.connections[Vector2i.RIGHT], "UT-BOARD-N06: 接続あり")
+    assert_false(r.connections[Vector2i.DOWN] or r.connections[Vector2i.LEFT], "UT-BOARD-N06: 接続なし")
+    assert_eq(r.event_id, "CHEST_A", "UT-BOARD-N06: イベントID")
+    assert_true(r.is_consumed, "UT-BOARD-N06: 消費済み")
+    assert_eq(int(r.event_params.get("steps", 0)), 2, "UT-BOARD-N06: イベント引数")

@@ -481,18 +481,8 @@ func _on_item_menu_pressed() -> void:
 	item_select_modal.open(inventory)
 
 func _on_item_used(item_id: String) -> void:
-	var used_item: Dictionary = {}
-	var index_to_remove = -1
-	for i in range(inventory.size()):
-		if inventory[i].get("id", "") == item_id:
-			used_item = inventory[i]
-			index_to_remove = i
-			break
-	if index_to_remove >= 0:
-		inventory.remove_at(index_to_remove)
-	
+	var used_item: Dictionary = Inventory.take_item(inventory, item_id)
 	if used_item.is_empty():
-		DebugLogger.error("MainGame._on_item_used", "指定されたアイテムが見つかりません", {"id": item_id})
 		_show_action_command_menu()
 		return
 		
@@ -519,16 +509,8 @@ func _handle_cell_event(cell_data: CellData) -> void:
 	if not visited_event_ids.has(ev_key):
 		visited_event_ids.append(ev_key)
 	# 宝箱マスでランダムな固定ダイスを獲得
-	var random_val = randi_range(1, 6)
-	var item_data = {
-		"id": "DICE_%d_%d" % [random_val, Time.get_ticks_msec()],
-		"name": "%dの賽" % random_val,
-		"desc": "出目が必ず【%d】になる固定ダイス" % random_val,
-		"value": random_val,
-		"type": "FIXED_DICE",
-		"icon_text": "🎲"
-	}
-	inventory.append(item_data)
+	var random_val = randi_range(Inventory.DICE_MIN, Inventory.DICE_MAX)
+	var item_data = Inventory.open_chest(inventory, random_val)
 	hud.log_message("[Chest] 宝箱を開けた！【%dの賽】を手に入れた！(所持: %d個)" % [random_val, inventory.size()])
 	DebugLogger.info("MainGame._handle_cell_event", "宝箱マスでアイテム入手: " + item_data.name)
 
@@ -1022,13 +1004,11 @@ func _advance_to_enemy_turn() -> void:
 	hud.update_turn_info(tm.current_turn, "魔女の行動中...")
 	hud.log_message("[Enemy] 魔女のターン開始。思考中...")
 	
-	var alive_enemies: Array[EnemyData] = []
+	var alive_enemies: Array[EnemyData] = tm.get_active_enemies()
 	for e in tm.enemies.values():
-		if e.is_alive and e.stun_turns <= 0:
-			alive_enemies.append(e)
-		elif e.is_alive:
+		if e.is_alive and not alive_enemies.has(e):
 			hud.log_message("[Enemy] %s は土魔術で動けない（このターンは行動しない）。" % e.enemy_id)
-			
+
 	if alive_enemies.is_empty():
 		hud.log_message("[Enemy] 行動可能な魔女が存在しないため、魔女ターンを終了します。")
 		_on_enemy_turn_finished()
@@ -1047,55 +1027,29 @@ func _process_enemy_actions(enemy_list: Array[EnemyData], index: int) -> void:
 	var witch_piece = board_view.get_piece(witch.enemy_id)
 	var target = tm.select_witch_target(witch)
 	
-	var target_coord: Vector2i = Vector2i.ZERO
 	if target and witch_piece:
 		witch_piece.set_target_name(target.name)
-		target_coord = target.current_coord
-		var path_to_target = tm.board.find_shortest_path(witch.current_coord, target_coord)
+		var path_to_target = tm.board.find_shortest_path(witch.current_coord, target.current_coord)
 		var dist = path_to_target.size() - 1 if not path_to_target.is_empty() else 99
 		hud.log_message("[Enemy] %s ターゲット: %s (距離: %dマス)" % [witch.enemy_id, target.name, dist])
 	else:
 		if witch_piece:
 			witch_piece.set_target_name("帰還中")
-		target_coord = witch.initial_coord
-		hud.log_message("[Enemy] %s は対象を見失いました。初期位置 %s へ帰還移動します。" % [witch.enemy_id, str(target_coord)])
+		hud.log_message("[Enemy] %s は対象を見失いました。初期位置 %s へ帰還移動します。" % [witch.enemy_id, str(witch.initial_coord)])
 
-	# 魔女の移動処理（ターゲット追跡 または 初期位置帰還）
-	var path = tm.board.find_shortest_path(witch.current_coord, target_coord)
-	var witch_steps = 2
-	var actual_path: Array[Vector2i] = []
-	for i in range(min(path.size(), witch_steps + 1)):
-		actual_path.append(path[i])
-		
+	# 魔女の移動処理（ターゲット追跡 または 初期位置帰還）。経路と1歩ごとの判定は TurnManager が持つ
+	var actual_path: Array[Vector2i] = tm.plan_enemy_path(witch)
+
 	if actual_path.size() > 1 and witch_piece:
 		hud.log_message("[Enemy] %s が %s から %s へ移動開始" % [witch.enemy_id, str(witch.current_coord), str(actual_path[-1])])
 		witch_piece.animate_path(
 			actual_path,
 			func(to_c: Vector2i, _rem: int):
-				witch.current_coord = to_c
-				# 1. 水魔術トラップ判定
-				var cell = tm.board.get_cell(to_c)
-				if cell and cell.cell_type == Enums.CellType.WATER_TRAP:
+				var res = tm.step_enemy(witch, to_c)
+				if res.get("result") == "WATER_TRAP_STOP":
 					hud.log_message("[TRAP] %s が水魔術トラップ %s に捕まり、移動が停止した！" % [witch.enemy_id, str(to_c)])
 					DebugLogger.info("MainGame._process_enemy_actions", "魔女が水魔術トラップで移動停止", {"coord": to_c})
-					return {"result": "WATER_TRAP_STOP"}
-				# 2. 味方ユニットとの接触判定
-				for c in tm.characters.values():
-					if c.is_alive and c.current_coord == to_c:
-						if not c.is_burrowed:
-							if c.character_id == "HERO":
-								tm.current_phase = Enums.TurnPhase.GAME_OVER
-								tm.emit_signal("game_over_triggered", "魔女に背後から追いつかれた")
-								return {"result": "GAME_OVER"}
-							else:
-								c.kill()
-								tm.emit_signal("unit_killed", c.character_id)
-								hud.log_message("[Kill] %s が魔女に捕まり倒された！" % c.name)
-								var cp = board_view.get_piece(c.character_id)
-								if cp:
-									cp.visible = false
-								return {"result": "GIRL_DIED"}
-				return {"result": "CONTINUE"},
+				return res,
 			func():
 				_process_enemy_actions(enemy_list, index + 1)
 		)

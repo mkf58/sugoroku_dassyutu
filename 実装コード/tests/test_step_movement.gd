@@ -13,6 +13,7 @@ func run_all() -> void:
     test_step_first_step_overlap_with_witch()
     test_step_final_step_on_water_trap()
     test_realtime_enemy_contact_decision()
+    test_return_to_start_capture_decision()
 
 ## UT-STEP-N01: 通常マスの歩行継続
 func test_step_continue_on_normal_cell() -> void:
@@ -202,3 +203,46 @@ func test_realtime_enemy_contact_decision() -> void:
     tm4.setup_stage(board, [girl4], [witch4], "S4")
     var res4 = tm4.step_unit(girl4, Vector2i(1, 0), 1)
     assert_eq(res4.get("result"), "CONTINUE", "UT-STEP-D01: 少女・潜行はやり過ごし成功")
+
+## UT-STEP-D02: デシジョンテーブル：振り出しに戻った先（初期位置）に魔女がいる場合の捕縛判定（PLAN.md A101）
+func test_return_to_start_capture_decision() -> void:
+    # [説明, キャラID, 潜行中, 魔女のスタン, 魔女は撃破中, 期待：生存, 期待：ゲームオーバー]
+    var cases = [
+        ["主人公・魔女あり", "HERO", false, 0, false, true, true],
+        ["少女・魔女あり", "GIRL_FIRE", false, 0, false, false, false],
+        ["少女・潜行中", "GIRL_FIRE", true, 0, false, true, false],
+        ["主人公・スタン中の魔女", "HERO", false, 1, false, true, false],
+        ["主人公・撃破中の魔女", "HERO", false, 0, true, true, false],
+    ]
+    for c in cases:
+        var tm = TurnManager.new()
+        var unit = CharacterData.new(c[1], "テスト", Vector2i(0, 0))
+        unit.current_coord = Vector2i(2, 0)
+        unit.is_burrowed = c[2]
+        var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+        witch.stun_turns = c[3]
+        if c[4]:
+            witch.defeat()
+        var chars: Array[CharacterData] = [unit]
+        var enemies: Array[EnemyData] = [witch]
+        tm.setup_stage(make_line_board(3), chars, enemies, "STAGE_TEST")
+        var killed: Array = []
+        tm.unit_killed.connect(func(uid): killed.append(uid))
+        tm.resolve_stop_cell(unit, CellData.new(Vector2i(2, 0), Enums.CellType.RETURN_TO_START))
+        assert_eq(unit.current_coord, Vector2i(0, 0), "UT-STEP-D02: %s 初期位置へ戻る" % c[0])
+        if c[1] == "HERO":
+            assert_eq(tm.current_phase == Enums.TurnPhase.GAME_OVER, c[6], "UT-STEP-D02: %s ゲームオーバーかどうか" % c[0])
+        else:
+            assert_eq(unit.is_alive, c[5], "UT-STEP-D02: %s 少女の生死" % c[0])
+            assert_eq(killed.size(), 0 if c[5] else 1, "UT-STEP-D02: %s unit_killedの発行" % c[0])
+            assert_ne(tm.current_phase, Enums.TurnPhase.GAME_OVER, "UT-STEP-D02: %s 少女ではゲームオーバーにならない" % c[0])
+
+    # 移動で振り出しマスに止まった場合も同じ（step_unit 経由）
+    var tm2 = TurnManager.new()
+    var board = make_typed_line_board([Enums.CellType.NORMAL, Enums.CellType.NORMAL, Enums.CellType.RETURN_TO_START])
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    hero.current_coord = Vector2i(1, 0)
+    var w2 = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    tm2.setup_stage(board, [hero], [w2], "STAGE_TEST")
+    tm2.step_unit(hero, Vector2i(2, 0), 0)
+    assert_eq(tm2.current_phase, Enums.TurnPhase.GAME_OVER, "UT-STEP-D02: 移動で振り出しに止まり、戻った先の魔女に捕まる")

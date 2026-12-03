@@ -27,6 +27,9 @@ func run_all() -> void:
     test_earth_range_boundary()
     test_stunned_witch_is_harmless()
     test_earth_cannot_stun_consecutively()
+    test_fire_defeats_stunned_witch()
+    test_wind_witch_onto_water_trap()
+    test_wind_into_stunned_witch_then_stun_ends()
 
 ## UT-MAGIC-N01: 炎魔法による魔女撃破
 func test_fire_magic_defeats_witch() -> void:
@@ -137,10 +140,19 @@ func test_fire_magic_range_boundary() -> void:
     var board = make_line_board(5)
     var fire_girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
     var witch_at_2 = EnemyData.new("WITCH_2", Enums.EnemyType.TRACKING, Vector2i(2, 0)) # 距離2（境界内）
-    tm.setup_stage(board, [fire_girl], [witch_at_2], "STAGE_TEST")
     
+    var witch_at_3 = EnemyData.new("WITCH_3", Enums.EnemyType.TRACKING, Vector2i(3, 0)) # 距離3（境界外）
+    tm.setup_stage(board, [fire_girl], [witch_at_2, witch_at_3], "STAGE_TEST")
+    assert_eq(TurnManager.FIRE_RANGE, 2, "UT-MAGIC-B01: 既定の射程は2")
+
+    var fail = tm.execute_magic("GIRL_FIRE", Enums.ElementType.FIRE, Vector2i(3, 0))
+    assert_false(fail, "UT-MAGIC-B01: 射程外（距離3）の魔女は撃破できない")
+    assert_true(witch_at_3.is_alive, "UT-MAGIC-B01: 射程外の魔女は生存のまま")
+    assert_false(fire_girl.has_acted, "UT-MAGIC-B01: 失敗時は行動済みにならない")
+
     var success = tm.execute_magic("GIRL_FIRE", Enums.ElementType.FIRE, Vector2i(2, 0))
     assert_true(success, "UT-MAGIC-B01: 射程内（距離2）の魔女は撃破可能")
+    assert_false(witch_at_2.is_alive, "UT-MAGIC-B01: 射程内の魔女は撃破される")
 
 ## UT-MAGIC-D01: デシジョンテーブル：土魔法の効果分岐
 func test_earth_magic_burrow_and_stun() -> void:
@@ -547,3 +559,51 @@ func test_earth_cannot_stun_consecutively() -> void:
     witch.defeat()
     assert_eq(witch.stun_turns, 0, "UT-MAGIC-E09: 撃破でスタンはリセット")
     assert_eq(witch.stun_immune_turns, 0, "UT-MAGIC-E09: 撃破で再スタン不可もリセット")
+
+## UT-MAGIC-N11: 組み合わせ：スタン中の魔女も炎で倒せる（倒すとスタン・再スタン不可は消え、2ターン後に復活）
+func test_fire_defeats_stunned_witch() -> void:
+    var tm = TurnManager.new()
+    var fire_girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    var earth_girl = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(0, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(2, 0))
+    tm.setup_stage(make_line_board(4), [fire_girl, earth_girl], [witch], "STAGE_TEST")
+    assert_true(tm.execute_earth("GIRL_EARTH", "WITCH_1"), "UT-MAGIC-N11: 土でスタン")
+    assert_true(tm.execute_magic("GIRL_FIRE", Enums.ElementType.FIRE, Vector2i(2, 0)), "UT-MAGIC-N11: スタン中の魔女を炎で撃破できる")
+    assert_false(witch.is_alive, "UT-MAGIC-N11: 撃破される")
+    assert_eq(witch.stun_turns, 0, "UT-MAGIC-N11: スタンは消える")
+    tm.end_turn_and_advance()
+    tm.end_turn_and_advance()
+    assert_true(witch.is_alive, "UT-MAGIC-N11: 2ターン後に復活")
+    assert_true(witch.is_dangerous(), "UT-MAGIC-N11: 復活後はスタンしていない")
+    assert_eq(witch.stun_immune_turns, 0, "UT-MAGIC-N11: 復活後は再スタン不可もない")
+
+## UT-MAGIC-D03: 組み合わせ：風で魔女を水罠の上に飛ばす（着地では止まらず、次の移動は水罠のマスから出られる）
+func test_wind_witch_onto_water_trap() -> void:
+    var tm = TurnManager.new()
+    var board = make_typed_line_board([Enums.CellType.NORMAL, Enums.CellType.NORMAL, Enums.CellType.NORMAL, Enums.CellType.WATER_TRAP])
+    var wind_girl = CharacterData.new("GIRL_WIND", "風の少女", Vector2i(0, 0))
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(1, 0))
+    tm.setup_stage(board, [hero, wind_girl], [witch], "STAGE_TEST")
+    var res = tm.execute_wind("GIRL_WIND", "WITCH_1", Vector2i.RIGHT)
+    assert_eq(res.get("result"), "BLOWN", "UT-MAGIC-D03: 吹き飛ばし成功")
+    assert_eq(witch.current_coord, Vector2i(3, 0), "UT-MAGIC-D03: 水罠のマスに着地")
+    assert_eq(board.get_cell(Vector2i(3, 0)).cell_type, Enums.CellType.WATER_TRAP, "UT-MAGIC-D03: 水罠は残る")
+    var path = tm.plan_enemy_path(witch)
+    assert_eq(path[1], Vector2i(2, 0), "UT-MAGIC-D03: 次の魔女ターンは主人公へ向かう")
+    assert_eq(tm.step_enemy(witch, path[1]).get("result"), "CONTINUE", "UT-MAGIC-D03: 足元の水罠では止まらず、出ていける")
+
+## UT-MAGIC-D04: 組み合わせ：スタン中の魔女のマスへ風で飛ばした少女は、スタンが解けた瞬間に捕まる
+func test_wind_into_stunned_witch_then_stun_ends() -> void:
+    var tm = TurnManager.new()
+    var wind_girl = CharacterData.new("GIRL_WIND", "風の少女", Vector2i(0, 0))
+    var fire_girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(1, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(3, 0))
+    witch.stun_turns = 1
+    tm.setup_stage(make_line_board(4), [wind_girl, fire_girl], [witch], "STAGE_TEST")
+    var res = tm.execute_wind("GIRL_WIND", "GIRL_FIRE", Vector2i.RIGHT)
+    assert_eq(res.get("result"), "BLOWN", "UT-MAGIC-D04: スタン中の魔女にはぶつからない")
+    assert_eq(fire_girl.current_coord, Vector2i(3, 0), "UT-MAGIC-D04: 魔女と同じマスに着地")
+    assert_true(fire_girl.is_alive, "UT-MAGIC-D04: その時点では無事")
+    tm.end_turn_and_advance()
+    assert_false(fire_girl.is_alive, "UT-MAGIC-D04: スタンが解けた瞬間に捕まる")

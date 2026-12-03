@@ -71,14 +71,7 @@ static func new_game(first_stage_id: String) -> SaveData:
 ## ゲーム開始時の所持品（1の賽）
 static func initial_inventory() -> Array[Dictionary]:
     var inv: Array[Dictionary] = []
-    inv.append({
-        "id": "DICE_1_INIT",
-        "name": "1の賽",
-        "desc": "出目が必ず【1】になる固定ダイス",
-        "value": 1,
-        "type": "FIXED_DICE",
-        "icon_text": "🎲",
-    })
+    inv.append(Inventory.make_fixed_dice(1, "DICE_1_INIT"))
     return inv
 
 ## まだ1ステージもクリアしていない開始前セーブか

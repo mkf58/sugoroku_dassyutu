@@ -6,11 +6,14 @@ func run_all() -> void:
     test_witch_targets_hero_on_equal_distance()
     test_witch_returns_to_initial_when_all_burrowed()
     test_witch_stops_immediately_on_water_trap()
-    test_witch_stun_skips_turn()
+    test_active_enemies_exclude_stunned()
     test_witch_target_no_survivors()
     test_witch_target_zero_distance()
-    test_witch_stun_counter_decrement()
+    test_witch_path_step_limit()
     test_witch_target_selection_decision_table()
+    test_witch_path_returns_to_initial()
+    test_witch_move_invalid_input()
+    test_witch_step_contact_decision()
 
 ## UT-ENEMY-N01: 最短距離ユニット選定
 func test_witch_targets_nearest_unburrowed_unit() -> void:
@@ -53,39 +56,37 @@ func test_witch_returns_to_initial_when_all_burrowed() -> void:
     var target = tm.select_witch_target(witch)
     assert_eq(target, null, "UT-ENEMY-N03: 全員潜行時はターゲットがnullとなること")
 
-## UT-ENEMY-N04: 魔女水トラップ即時停止
+## UT-ENEMY-N04: 魔女は水トラップを踏んだ瞬間に停止し、残り歩数を捨てる
 func test_witch_stops_immediately_on_water_trap() -> void:
     var board = make_line_board(5)
-    board.get_cell(Vector2i(2, 0)).cell_type = Enums.CellType.WATER_TRAP
-    
-    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(4, 0))
+    board.get_cell(Vector2i(3, 0)).cell_type = Enums.CellType.WATER_TRAP
     var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(4, 0))
     var tm = TurnManager.new()
     tm.setup_stage(board, [hero], [witch], "STAGE_TEST")
-    
-    var path = board.find_shortest_path(witch.current_coord, hero.current_coord)
-    var stopped_coord = witch.current_coord
-    for i in range(1, path.size()):
-        var next_c = path[i]
-        stopped_coord = next_c
-        var cell = board.get_cell(next_c)
-        if cell and cell.cell_type == Enums.CellType.WATER_TRAP:
-            break
-    witch.current_coord = stopped_coord
-    assert_eq(witch.current_coord, Vector2i(2, 0), "UT-ENEMY-N04: 魔女は水トラップ(2,0)で即時停止すること")
 
-## UT-ENEMY-N05: スタン中の行動スキップ
-func test_witch_stun_skips_turn() -> void:
-    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(2, 0))
-    witch.stun_turns = 1
-    var moved = false
-    if witch.stun_turns > 0:
-        witch.stun_turns -= 1
-        moved = false
-    else:
-        moved = true
-    assert_false(moved, "UT-ENEMY-N05: スタン中は移動スキップ")
-    assert_eq(witch.stun_turns, 0, "UT-ENEMY-N05: スタン値が0に減少")
+    var path = tm.plan_enemy_path(witch)
+    assert_eq(path, [Vector2i(4, 0), Vector2i(3, 0), Vector2i(2, 0)], "UT-ENEMY-N04: 経路は主人公へ向かう2歩")
+    var res = tm.step_enemy(witch, path[1])
+    assert_eq(res.get("result"), "WATER_TRAP_STOP", "UT-ENEMY-N04: 水トラップでWATER_TRAP_STOP")
+    assert_eq(witch.current_coord, Vector2i(3, 0), "UT-ENEMY-N04: 魔女は水トラップのマスで止まる")
+    assert_eq(tm.current_phase, Enums.TurnPhase.PLAYER_UNIT_SELECT, "UT-ENEMY-N04: フェーズは変わらない")
+
+## UT-ENEMY-N05: 魔女ターンに行動できるのは、生存中でスタンしていない魔女だけ
+func test_active_enemies_exclude_stunned() -> void:
+    var tm = TurnManager.new()
+    var w_active = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    var w_stunned = EnemyData.new("WITCH_2", Enums.EnemyType.TRACKING, Vector2i(1, 0))
+    w_stunned.stun_turns = 1
+    var w_defeated = EnemyData.new("WITCH_3", Enums.EnemyType.TRACKING, Vector2i(2, 0))
+    w_defeated.defeat()
+    tm.setup_stage(make_line_board(3), [], [w_active, w_stunned, w_defeated], "STAGE_TEST")
+
+    var active = tm.get_active_enemies()
+    assert_eq(active.size(), 1, "UT-ENEMY-N05: 行動できる魔女は1体")
+    assert_true(active.has(w_active), "UT-ENEMY-N05: 通常の魔女は行動する")
+    assert_false(active.has(w_stunned), "UT-ENEMY-N05: スタン中の魔女は行動しない")
+    assert_false(active.has(w_defeated), "UT-ENEMY-N05: 撃破中の魔女は行動しない")
 
 ## UT-ENEMY-E01: 生存味方不在時の防御
 func test_witch_target_no_survivors() -> void:
@@ -114,14 +115,25 @@ func test_witch_target_zero_distance() -> void:
     if target:
         assert_eq(target.character_id, "HERO", "UT-ENEMY-B01: 主人公がターゲット")
 
-## UT-ENEMY-B02: スタンカウンタのデクリメント
-func test_witch_stun_counter_decrement() -> void:
-    var witch = EnemyData.new("WITCH", Enums.EnemyType.TRACKING, Vector2i(0, 0))
-    witch.stun_turns = 1
-    # 1ターン経過処理
-    if witch.stun_turns > 0:
-        witch.stun_turns -= 1
-    assert_eq(witch.stun_turns, 0, "UT-ENEMY-B02: 1ターン経過でスタン値が0へ減少すること")
+## UT-ENEMY-B02: 魔女の移動歩数の境界（最大 ENEMY_STEPS 歩。近ければその手前まで）
+func test_witch_path_step_limit() -> void:
+    assert_eq(TurnManager.ENEMY_STEPS, 2, "UT-ENEMY-B02: 魔女の歩数は2")
+    var cases = [
+        # [主人公のx, 期待する経路の要素数（出発点を含む）]
+        [0, 3],  # 距離5 -> 2歩
+        [2, 3],  # 距離3 -> 2歩
+        [3, 3],  # 距離2 -> ちょうど2歩
+        [4, 2],  # 距離1 -> 1歩
+        [5, 1],  # 距離0 -> 動かない
+    ]
+    for c in cases:
+        var tm = TurnManager.new()
+        var hero = CharacterData.new("HERO", "主人公", Vector2i(c[0], 0))
+        var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(5, 0))
+        tm.setup_stage(make_line_board(6), [hero], [witch], "STAGE_TEST")
+        var path = tm.plan_enemy_path(witch)
+        assert_eq(path.size(), c[1], "UT-ENEMY-B02: 主人公x=%d のとき経路の要素数は%d" % [c[0], c[1]])
+        assert_eq(path[0], Vector2i(5, 0), "UT-ENEMY-B02: 経路は出発点から始まる (x=%d)" % c[0])
 
 ## UT-ENEMY-D01: デシジョンテーブル：ターゲット選定優先順位
 func test_witch_target_selection_decision_table() -> void:
@@ -142,3 +154,79 @@ func test_witch_target_selection_decision_table() -> void:
     assert_ne(target, null, "UT-ENEMY-D01: 有効なターゲットが選定されること")
     if target:
         assert_eq(target.character_id, "GIRL_FIRE", "UT-ENEMY-D01: 最短の未潜行生存ユニット(炎)が選定")
+
+## UT-ENEMY-N06: ターゲットがいなければ初期位置へ戻る経路をとる
+func test_witch_path_returns_to_initial() -> void:
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    hero.is_burrowed = true
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(5, 0))
+    witch.current_coord = Vector2i(1, 0)
+    tm.setup_stage(make_line_board(6), [hero], [witch], "STAGE_TEST")
+    var path = tm.plan_enemy_path(witch)
+    assert_eq(path, [Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0)], "UT-ENEMY-N06: 初期位置(5,0)へ向かって2歩")
+    for i in range(1, path.size()):
+        assert_eq(tm.step_enemy(witch, path[i]).get("result"), "CONTINUE", "UT-ENEMY-N06: 途中は何もなくCONTINUE")
+    assert_eq(witch.current_coord, Vector2i(3, 0), "UT-ENEMY-N06: 2歩進んだ位置にいる")
+
+## UT-ENEMY-E02: 不正な入力への防御（魔女null・盤面なし・経路なし）
+func test_witch_move_invalid_input() -> void:
+    var tm = TurnManager.new()
+    assert_eq(tm.step_enemy(null, Vector2i(0, 0)).get("result"), "ERROR", "UT-ENEMY-E02: 魔女nullはERROR")
+    assert_true(tm.plan_enemy_path(null).is_empty(), "UT-ENEMY-E02: 魔女nullの経路は空")
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    assert_eq(tm.step_enemy(witch, Vector2i(1, 0)).get("result"), "ERROR", "UT-ENEMY-E02: 盤面なしはERROR")
+    assert_eq(witch.current_coord, Vector2i(0, 0), "UT-ENEMY-E02: ERRORのとき魔女は動かない")
+
+    # 主人公までの通路がない -> 出発点だけを返す（その場にとどまる）
+    var tm2 = TurnManager.new()
+    var board = GridBoard.new()
+    board.add_cell(CellData.new(Vector2i(0, 0), Enums.CellType.NORMAL))
+    board.add_cell(CellData.new(Vector2i(5, 0), Enums.CellType.NORMAL))
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var w2 = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(5, 0))
+    tm2.setup_stage(board, [hero], [w2], "STAGE_TEST")
+    assert_eq(tm2.plan_enemy_path(w2), [Vector2i(5, 0)], "UT-ENEMY-E02: 通路がなければ出発点だけ")
+
+## UT-ENEMY-D02: デシジョンテーブル：魔女の1歩の接触判定（キャラ種別×潜行×水罠）
+func test_witch_step_contact_decision() -> void:
+    # [説明, キャラID, 潜行中, 移動先が水罠, 期待するresult, キャラは生存, ゲームオーバー]
+    var cases = [
+        ["主人公・地上", "HERO", false, false, "GAME_OVER", true, true],
+        ["主人公・潜行", "HERO", true, false, "CONTINUE", true, false],
+        ["少女・地上", "GIRL_FIRE", false, false, "GIRL_DIED", false, false],
+        ["少女・潜行", "GIRL_FIRE", true, false, "CONTINUE", true, false],
+        ["誰もいない", "", false, false, "CONTINUE", true, false],
+        ["水罠の上の少女（水罠が先に判定される）", "GIRL_FIRE", false, true, "WATER_TRAP_STOP", true, false],
+    ]
+    for c in cases:
+        var tm = TurnManager.new()
+        var board = make_line_board(3)
+        if c[3]:
+            board.get_cell(Vector2i(1, 0)).cell_type = Enums.CellType.WATER_TRAP
+        var chars: Array[CharacterData] = []
+        var unit: CharacterData = null
+        if c[1] == "HERO":
+            unit = CharacterData.new("HERO", "主人公", Vector2i(1, 0))
+            chars.append(unit)
+        else:
+            chars.append(CharacterData.new("HERO", "主人公", Vector2i(2, 0)))
+            if c[1] != "":
+                unit = CharacterData.new(c[1], "少女", Vector2i(1, 0))
+                chars.append(unit)
+        if unit:
+            unit.is_burrowed = c[2]
+        var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+        var enemies: Array[EnemyData] = [witch]
+        tm.setup_stage(board, chars, enemies, "STAGE_TEST")
+        var passed: Array = []
+        tm.burrow_pass_succeeded.connect(func(uid, eid): passed.append(uid))
+
+        var res = tm.step_enemy(witch, Vector2i(1, 0))
+        assert_eq(res.get("result"), c[4], "UT-ENEMY-D02: %s の結果" % c[0])
+        assert_eq(witch.current_coord, Vector2i(1, 0), "UT-ENEMY-D02: %s 魔女は移動する" % c[0])
+        if unit:
+            assert_eq(unit.is_alive, c[5], "UT-ENEMY-D02: %s キャラの生死" % c[0])
+        assert_eq(tm.current_phase == Enums.TurnPhase.GAME_OVER, c[6], "UT-ENEMY-D02: %s ゲームオーバーかどうか" % c[0])
+        if unit and c[2]:
+            assert_eq(passed, [unit.character_id], "UT-ENEMY-D02: %s やり過ごしシグナル" % c[0])

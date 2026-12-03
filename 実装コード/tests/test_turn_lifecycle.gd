@@ -18,6 +18,8 @@ func run_all() -> void:
     test_stun_decrements_on_turn_end()
     test_stun_end_captures_unit_on_same_cell()
     test_earth_stun_lasts_two_enemy_turns()
+    test_girl_revive_onto_witch_decision()
+    test_skipped_unit_consumes_turn()
 
 ## UT-TURN-N01: ターン進行と行動リセット
 func test_turn_advance_and_reselection() -> void:
@@ -328,3 +330,61 @@ func test_earth_stun_lasts_two_enemy_turns() -> void:
     tm.end_turn_and_advance()
     assert_eq(witch.stun_turns, 0, "UT-TURN-N10: 2回目のターン終了で解除")
     assert_true(witch.is_dangerous(), "UT-TURN-N10: 解除後は捕縛判定あり")
+
+## UT-TURN-D02: デシジョンテーブル：少女が復活する初期位置に魔女がいる場合（PLAN.md A101）
+func test_girl_revive_onto_witch_decision() -> void:
+    # Case 1: 通常の魔女がいる -> 復活した瞬間に再び捕まり、復活カウントは3から
+    var tm1 = TurnManager.new()
+    var hero1 = CharacterData.new("HERO", "主人公", Vector2i(2, 0))
+    var girl1 = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    girl1.kill()
+    girl1.revive_turn_count = 1
+    var w1 = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(1, 0))
+    w1.current_coord = Vector2i(0, 0)
+    tm1.setup_stage(make_line_board(3), [hero1, girl1], [w1], "STAGE_TEST")
+    var killed: Array = []
+    tm1.unit_killed.connect(func(uid): killed.append(uid))
+    tm1.end_turn_and_advance()
+    assert_false(girl1.is_alive, "UT-TURN-D02: Case1 復活した瞬間に再び捕まる")
+    assert_eq(girl1.revive_turn_count, 3, "UT-TURN-D02: Case1 復活カウントは3から")
+    assert_eq(killed, ["GIRL_FIRE"], "UT-TURN-D02: Case1 unit_killedが発行される")
+    assert_eq(tm1.current_phase, Enums.TurnPhase.PLAYER_UNIT_SELECT, "UT-TURN-D02: Case1 ゲームオーバーにならず次ターンへ")
+    assert_eq(tm1.current_turn, 2, "UT-TURN-D02: Case1 ターンは進む")
+
+    # Case 2: スタン中（このターンでは解けない）の魔女がいる -> 無事に復活
+    var tm2 = TurnManager.new()
+    var girl2 = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    girl2.kill()
+    girl2.revive_turn_count = 1
+    var w2 = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(1, 0))
+    w2.current_coord = Vector2i(0, 0)
+    w2.stun_turns = 2
+    tm2.setup_stage(make_line_board(3), [girl2], [w2], "STAGE_TEST")
+    tm2.end_turn_and_advance()
+    assert_true(girl2.is_alive, "UT-TURN-D02: Case2 スタン中の魔女なら無事に復活")
+
+    # Case 3: 魔女が別のマスにいる -> 無事に復活
+    var tm3 = TurnManager.new()
+    var girl3 = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    girl3.kill()
+    girl3.revive_turn_count = 1
+    var w3 = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(2, 0))
+    tm3.setup_stage(make_line_board(3), [girl3], [w3], "STAGE_TEST")
+    tm3.end_turn_and_advance()
+    assert_true(girl3.is_alive, "UT-TURN-D02: Case3 魔女がいなければ無事に復活")
+    assert_eq(girl3.current_coord, Vector2i(0, 0), "UT-TURN-D02: Case3 初期位置に復活")
+
+## UT-TURN-N11: 1回休みのユニットは次のターン開始時に自動で行動済みになり、その次のターンから動ける
+func test_skipped_unit_consumes_turn() -> void:
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    tm.setup_stage(make_line_board(2), [hero], [], "STAGE_TEST")
+    hero.is_skipped = true
+    hero.has_acted = true
+    tm.end_turn_and_advance()
+    assert_false(hero.is_skipped, "UT-TURN-N11: 休みは1回で消化される")
+    assert_true(hero.has_acted, "UT-TURN-N11: 休みのターンは行動済み")
+    assert_false(tm.select_character("HERO"), "UT-TURN-N11: 休みのターンは選択できない")
+    tm.end_turn_and_advance()
+    assert_false(hero.has_acted, "UT-TURN-N11: 次のターンは行動できる")
+    assert_true(tm.select_character("HERO"), "UT-TURN-N11: 次のターンは選択できる")
