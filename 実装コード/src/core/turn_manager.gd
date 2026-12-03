@@ -517,7 +517,7 @@ func plan_enemy_path(enemy: EnemyData) -> Array[Vector2i]:
 
 ## 魔女の1歩の進行とリアルタイム判定
 ## 戻り値 result: "CONTINUE" | "WATER_TRAP_STOP"（水罠で停止・残り歩数破棄）| "GAME_OVER"（主人公捕縛）| "GIRL_DIED"（少女捕縛。魔女はそこで止まる）| "ERROR"
-## 判定順は 1. 水罠 2. 地上のキャラとの接触（潜行中はやり過ごし）
+## 判定順は 1. 地上のキャラとの接触（潜行中はやり過ごし） 2. 水罠（水罠の上にいるキャラも捕まる。PLAN.md A102）
 func step_enemy(enemy: EnemyData, to_coord: Vector2i) -> Dictionary:
     if enemy == null or board == null:
         DebugLogger.error("TurnManager.step_enemy", "魔女または盤面が未設定です")
@@ -526,12 +526,7 @@ func step_enemy(enemy: EnemyData, to_coord: Vector2i) -> Dictionary:
     enemy.current_coord = to_coord
     emit_signal("enemy_step_moved", enemy.enemy_id, from_coord, to_coord)
 
-    # 1. 水魔術トラップ：踏んだ瞬間に停止
-    var cell = board.get_cell(to_coord)
-    if cell and cell.cell_type == Enums.CellType.WATER_TRAP:
-        return {"result": "WATER_TRAP_STOP", "coord": to_coord}
-
-    # 2. 味方ユニットとの接触
+    # 1. 味方ユニットとの接触（水罠の上にいるキャラも捕まる。PLAN.md A102）
     for c in characters.values():
         if not c.is_alive or c.current_coord != to_coord:
             continue
@@ -545,6 +540,11 @@ func step_enemy(enemy: EnemyData, to_coord: Vector2i) -> Dictionary:
         c.kill()
         emit_signal("unit_killed", c.character_id)
         return {"result": "GIRL_DIED", "coord": to_coord}
+
+    # 2. 水魔術トラップ：踏んだ瞬間に停止
+    var cell = board.get_cell(to_coord)
+    if cell and cell.cell_type == Enums.CellType.WATER_TRAP:
+        return {"result": "WATER_TRAP_STOP", "coord": to_coord}
     return {"result": "CONTINUE", "coord": to_coord}
 
 ## ターン終了・復活カウント更新
