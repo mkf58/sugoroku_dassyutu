@@ -59,3 +59,19 @@ func assert_not_null(actual, message: String = "") -> void:
         var msg = "FAIL: %s (Expected NOT null, got null)" % message
         failures.append(msg)
         printerr(msg)
+
+## テスト用の一直線の盤面 (0,0)〜(n-1,0) を作る（すべて NORMAL、隣どうしを接続）
+func make_line_board(n: int) -> GridBoard:
+    var types: Array = []
+    for i in range(n):
+        types.append(Enums.CellType.NORMAL)
+    return make_typed_line_board(types)
+
+## テスト用の一直線の盤面を、types の順のマス種別で作る（x 座標 = 配列の添字）
+func make_typed_line_board(types: Array) -> GridBoard:
+    var board = GridBoard.new()
+    for x in range(types.size()):
+        board.add_cell(CellData.new(Vector2i(x, 0), types[x]))
+        if x > 0:
+            board.connect_cells(Vector2i(x - 1, 0), Vector2i(x, 0))
+    return board
