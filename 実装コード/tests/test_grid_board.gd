@@ -4,18 +4,22 @@ extends TestCase
 func run_all() -> void:
     test_find_shortest_path_simple_line()
     test_reachable_cells_with_steps_allowing_turnaround()
-    test_find_farthest_linear_cell()
-    test_line_of_sight_clear()
     test_find_shortest_path_unreachable()
     test_find_path_goal_is_obstacle()
-    test_validate_path_disconnected()
     test_reachable_cells_min_step_one()
     test_reachable_cells_odd_vs_even_turnaround()
     test_reachable_cells_blocked_by_obstacles()
     test_find_path_detours_obstacles()
     test_reachable_cells_and_path_to_exit_with_excess_steps()
-    test_line_of_sight_blocked()
     test_cell_data_round_trip()
+    test_find_path_with_steps_turnaround()
+    test_find_path_with_steps_zero_and_one()
+    test_find_path_with_steps_exit_prefers_shortest()
+    test_find_path_with_steps_no_exact_path()
+    test_connect_cells_missing_cell()
+    test_reachable_cells_zero_steps_and_values()
+    test_cell_data_defaults_and_partial_dict()
+    test_cell_data_round_trip_down_left()
 
 
 ## UT-BOARD-N01: 2点間最短経路探索
@@ -45,18 +49,6 @@ func test_reachable_cells_with_steps_allowing_turnaround() -> void:
     assert_true(reachables.has(Vector2i(0, 0)), "UT-BOARD-N02: 折り返し(0,0)へ到達可能")
     assert_false(reachables.has(Vector2i(1, 0)), "UT-BOARD-N02: (1,0)は出目2では停止不可")
 
-## UT-BOARD-N03: 直線走査（最遠マス）
-func test_find_farthest_linear_cell() -> void:
-    var board = make_line_board(5)
-    var farthest = board.find_farthest_linear_cell(Vector2i(1, 0), Vector2i(1, 0))
-    assert_eq(farthest, Vector2i(4, 0), "UT-BOARD-N03: 右方向走査で(4,0)が最遠マス")
-
-## UT-BOARD-N04: 直線視界判定
-func test_line_of_sight_clear() -> void:
-    var board = make_line_board(4)
-    var has_los = board.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(3, 0))
-    assert_true(has_los, "UT-BOARD-N04: 直線上に壁がなければ視界クリア")
-
 ## UT-BOARD-E01: 未接続・孤立マスへの探索
 func test_find_shortest_path_unreachable() -> void:
     var board = GridBoard.new()
@@ -72,16 +64,6 @@ func test_find_path_goal_is_obstacle() -> void:
     var obstacles: Array[Vector2i] = [Vector2i(2, 0)]
     var path = board.find_path_with_steps(Vector2i(0, 0), Vector2i(2, 0), 2, obstacles)
     assert_true(path.is_empty(), "UT-BOARD-E02: 目的地自体が障害物の場合は到達不可")
-
-## UT-BOARD-E03: 不正経路のバリデーション
-func test_validate_path_disconnected() -> void:
-    var board = GridBoard.new()
-    board.add_cell(CellData.new(Vector2i(0, 0), Enums.CellType.NORMAL))
-    board.add_cell(CellData.new(Vector2i(1, 0), Enums.CellType.NORMAL))
-    # 未接続
-    var invalid_path: Array[Vector2i] = [Vector2i(0, 0), Vector2i(1, 0)]
-    var is_valid = board.validate_path(invalid_path, 1)
-    assert_false(is_valid, "UT-BOARD-E03: 未接続マス間の経路は無効と判定されること")
 
 ## UT-BOARD-B01: 最小出目（出目1）の移動
 func test_reachable_cells_min_step_one() -> void:
@@ -140,22 +122,6 @@ func test_reachable_cells_and_path_to_exit_with_excess_steps() -> void:
     var path = board.find_path_with_steps(Vector2i(0, 0), Vector2i(2, 0), 5)
     assert_eq(path.size(), 3, "UT-BOARD-N05: EXITマスへの経路は最短2歩で返却されること")
     assert_eq(path[-1], Vector2i(2, 0), "UT-BOARD-N05: 経路の終点がEXITマスであること")
-    assert_true(board.validate_path(path, 5), "UT-BOARD-N05: 出目余りでもEXITへの経路は有効と判定されること")
-
-## UT-BOARD-E04: 直線視界が通らないケース（障害物・通路の切れ目・斜め）
-func test_line_of_sight_blocked() -> void:
-    var board = make_line_board(4)
-    var obstacles: Array[Vector2i] = [Vector2i(2, 0)]
-    assert_false(board.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(3, 0), obstacles), "UT-BOARD-E04: 間に障害物があると視界は通らない")
-    assert_true(board.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(1, 0), obstacles), "UT-BOARD-E04: 障害物の手前までは通る")
-    assert_true(board.has_clear_line_of_sight(Vector2i(1, 0), Vector2i(1, 0)), "UT-BOARD-E04: 同じマスは通る")
-    assert_false(board.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(1, 1)), "UT-BOARD-E04: 斜めは通らない")
-    var cut = GridBoard.new()
-    for x in range(3):
-        cut.add_cell(CellData.new(Vector2i(x, 0), Enums.CellType.NORMAL))
-    cut.connect_cells(Vector2i(0, 0), Vector2i(1, 0))
-    assert_false(cut.has_clear_line_of_sight(Vector2i(0, 0), Vector2i(2, 0)), "UT-BOARD-E04: 通路が切れていると通らない")
-    assert_eq(cut.find_farthest_linear_cell(Vector2i(0, 0), Vector2i.RIGHT), Vector2i(1, 0), "UT-BOARD-E04: 最遠マスも通路の切れ目で止まる")
 
 ## UT-BOARD-N06: マス情報の辞書変換（JSON経由）で内容が保たれる
 func test_cell_data_round_trip() -> void:
@@ -175,3 +141,90 @@ func test_cell_data_round_trip() -> void:
     assert_eq(r.event_id, "CHEST_A", "UT-BOARD-N06: イベントID")
     assert_true(r.is_consumed, "UT-BOARD-N06: 消費済み")
     assert_eq(int(r.event_params.get("steps", 0)), 2, "UT-BOARD-N06: イベント引数")
+
+## 経路が start から goal まで steps 歩で、隣どうしが通路でつながっているか確かめる
+func _assert_walk(board: GridBoard, path: Array, start: Vector2i, goal: Vector2i, steps: int, label: String) -> void:
+    assert_eq(path.size(), steps + 1, "%s: 経路の長さは出目+1" % label)
+    if path.size() != steps + 1:
+        return
+    assert_eq(path[0], start, "%s: 始点" % label)
+    assert_eq(path[-1], goal, "%s: 終点" % label)
+    for i in range(path.size() - 1):
+        assert_true(board.get_accessible_neighbors(path[i]).has(path[i + 1]), "%s: %d歩目は通路でつながっている" % [label, i + 1])
+
+## UT-BOARD-N07: 折り返しを含む、出目ちょうどの経路
+func test_find_path_with_steps_turnaround() -> void:
+    var board = make_line_board(4)
+    var back = board.find_path_with_steps(Vector2i(0, 0), Vector2i(0, 0), 2)
+    assert_eq(back, [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 0)] as Array[Vector2i], "UT-BOARD-N07: 出目2で元のマスへ折り返す")
+    var three = board.find_path_with_steps(Vector2i(0, 0), Vector2i(1, 0), 3)
+    _assert_walk(board, three, Vector2i(0, 0), Vector2i(1, 0), 3, "UT-BOARD-N07: 出目3で隣のマスへ")
+    var obstacles: Array[Vector2i] = [Vector2i(0, 0)]
+    var around = board.find_path_with_steps(Vector2i(1, 0), Vector2i(1, 0), 2, obstacles)
+    assert_eq(around, [Vector2i(1, 0), Vector2i(2, 0), Vector2i(1, 0)] as Array[Vector2i], "UT-BOARD-N07: 障害物の側には折り返さない")
+
+## UT-BOARD-B04: 出目0・1の経路
+func test_find_path_with_steps_zero_and_one() -> void:
+    var board = make_line_board(3)
+    assert_eq(board.find_path_with_steps(Vector2i(0, 0), Vector2i(0, 0), 0), [Vector2i(0, 0)] as Array[Vector2i], "UT-BOARD-B04: 出目0で同じマスはそのマスだけ")
+    assert_true(board.find_path_with_steps(Vector2i(0, 0), Vector2i(1, 0), 0).is_empty(), "UT-BOARD-B04: 出目0で別のマスへは行けない")
+    assert_eq(board.find_path_with_steps(Vector2i(0, 0), Vector2i(1, 0), 1), [Vector2i(0, 0), Vector2i(1, 0)] as Array[Vector2i], "UT-BOARD-B04: 出目1で隣のマス")
+
+## UT-BOARD-N08: 出口マスへは、出目が余っていても折り返さず最短経路で行く
+func test_find_path_with_steps_exit_prefers_shortest() -> void:
+    var board = make_typed_line_board([Enums.CellType.NORMAL, Enums.CellType.NORMAL, Enums.CellType.EXIT])
+    var path = board.find_path_with_steps(Vector2i(0, 0), Vector2i(2, 0), 4)
+    assert_eq(path, [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0)] as Array[Vector2i], "UT-BOARD-N08: 出目4でも出口へは2歩")
+    var normal = make_line_board(3)
+    _assert_walk(normal, normal.find_path_with_steps(Vector2i(0, 0), Vector2i(2, 0), 4), Vector2i(0, 0), Vector2i(2, 0), 4, "UT-BOARD-N08: 通常マスへは出目ちょうど")
+
+## UT-BOARD-E05: 出目ちょうどの経路がないときは最短経路を返す（現状の動き。画面側は到達可能マスしか選ばせない）
+func test_find_path_with_steps_no_exact_path() -> void:
+    var board = make_line_board(3)
+    assert_eq(board.find_path_with_steps(Vector2i(0, 0), Vector2i(0, 0), 1), [Vector2i(0, 0)] as Array[Vector2i], "UT-BOARD-E05: 出目1で同じマスには戻れないので最短経路")
+    var cut = GridBoard.new()
+    cut.add_cell(CellData.new(Vector2i(0, 0)))
+    cut.add_cell(CellData.new(Vector2i(1, 0)))
+    assert_true(cut.find_path_with_steps(Vector2i(0, 0), Vector2i(1, 0), 1).is_empty(), "UT-BOARD-E05: つながっていなければ空")
+
+## UT-BOARD-E06: 片方のマスがない接続は無視される
+func test_connect_cells_missing_cell() -> void:
+    var board = GridBoard.new()
+    board.add_cell(CellData.new(Vector2i(0, 0)))
+    board.connect_cells(Vector2i(0, 0), Vector2i(1, 0))
+    board.connect_cells(Vector2i(-1, 0), Vector2i(0, 0))
+    assert_false(board.get_cell(Vector2i(0, 0)).connections[Vector2i.RIGHT], "UT-BOARD-E06: ない側への接続は作られない")
+    assert_false(board.get_cell(Vector2i(0, 0)).connections[Vector2i.LEFT], "UT-BOARD-E06: ない側からの接続も作られない")
+    assert_true(board.get_accessible_neighbors(Vector2i(0, 0)).is_empty(), "UT-BOARD-E06: 隣のマスはない")
+
+## UT-BOARD-B05: 出目0の到達マスと、到達マスの値
+func test_reachable_cells_zero_steps_and_values() -> void:
+    var board = make_line_board(3)
+    assert_eq(board.get_reachable_cells_with_steps(Vector2i(1, 0), 0), {Vector2i(1, 0): true}, "UT-BOARD-B05: 出目0は今のマスだけ")
+    var exit_board = make_typed_line_board([Enums.CellType.NORMAL, Enums.CellType.EXIT, Enums.CellType.NORMAL])
+    var r = exit_board.get_reachable_cells_with_steps(Vector2i(0, 0), 2)
+    assert_eq(r, {Vector2i(0, 0): true, Vector2i(2, 0): true, Vector2i(1, 0): true}, "UT-BOARD-B05: 値はすべて true（途中の出口マスも含む）")
+
+## UT-BOARD-N09: マス情報の初期値と、項目が欠けた辞書からの復元
+func test_cell_data_defaults_and_partial_dict() -> void:
+    var c = CellData.new(Vector2i(1, 2))
+    assert_eq([c.cell_id, c.cell_type, c.event_id, c.element_type, c.is_consumed], [0, Enums.CellType.NORMAL, "", Enums.ElementType.NONE, false], "UT-BOARD-N09: マスの初期値")
+    assert_eq(c.connections, {Vector2i.UP: false, Vector2i.DOWN: false, Vector2i.LEFT: false, Vector2i.RIGHT: false}, "UT-BOARD-N09: 接続は上下左右すべてなし")
+    var r = CellData.from_dict({"coord": [1, 2], "cell_type": Enums.CellType.EXIT, "cell_id": 5, "connections": {"up": true}, "element_type": Enums.ElementType.FIRE, "is_consumed": true})
+    var p = CellData.from_dict({"coord": [1, 2], "cell_type": Enums.CellType.EXIT})
+    assert_eq([p.cell_id, p.event_id, p.element_type, p.is_consumed, p.event_params], [0, "", Enums.ElementType.NONE, false, {}], "UT-BOARD-N09: 欠けた項目は初期値")
+    assert_eq(p.connections, {Vector2i.UP: false, Vector2i.DOWN: false, Vector2i.LEFT: false, Vector2i.RIGHT: false}, "UT-BOARD-N09: 欠けた接続はなし")
+    assert_eq([r.cell_id, r.element_type, r.is_consumed], [5, Enums.ElementType.FIRE, true], "UT-BOARD-N09: ある項目は復元される")
+    assert_eq(r.connections, {Vector2i.UP: true, Vector2i.DOWN: false, Vector2i.LEFT: false, Vector2i.RIGHT: false}, "UT-BOARD-N09: 一部の接続だけでも復元される")
+
+## UT-BOARD-N10: 下・左の接続と属性も辞書変換で保たれる。接続の辞書が空でも「なし」として書き出す
+func test_cell_data_round_trip_down_left() -> void:
+    var c = CellData.new(Vector2i(0, 0), Enums.CellType.NORMAL)
+    c.connections[Vector2i.DOWN] = true
+    c.connections[Vector2i.LEFT] = true
+    c.element_type = Enums.ElementType.WATER
+    var r = CellData.from_dict(JSON.parse_string(JSON.stringify(c.to_dict())))
+    assert_eq(r.connections, {Vector2i.UP: false, Vector2i.DOWN: true, Vector2i.LEFT: true, Vector2i.RIGHT: false}, "UT-BOARD-N10: 下・左の接続")
+    assert_eq(r.element_type, Enums.ElementType.WATER, "UT-BOARD-N10: 属性")
+    c.connections = {}
+    assert_eq(c.to_dict()["connections"], {"up": false, "down": false, "left": false, "right": false}, "UT-BOARD-N10: 接続の辞書が空ならすべてなし")

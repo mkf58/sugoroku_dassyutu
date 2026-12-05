@@ -9,7 +9,7 @@
 
 | テストスイート名 | 対象クラス | 検証概要 | テストファイル配置先 |
 | :--- | :--- | :--- | :--- |
-| **UT-BOARD** | `GridBoard` | マス登録、隣接接続、最短経路探索(BFS)、出目折り返し到達判定、障害物回避到達判定、直線走査、視界 | `実装コード/tests/test_grid_board.gd` |
+| **UT-BOARD** | `GridBoard` | マス登録、隣接接続、最短経路探索(BFS)、出目折り返し到達判定、障害物回避到達判定、出目ちょうどの経路（折り返し含む）、マス情報の辞書変換 | `実装コード/tests/test_grid_board.gd` |
 | **UT-STEP** | `TurnManager` | 1歩ごとの接触判定（即死・少女殺害・潜行やり過ごし）、水トラップ即停止、特殊マス停止解決 | `実装コード/tests/test_step_movement.gd` |
 | **UT-ENEMY** | `TurnManager` | 魔女追跡ターゲット選定優先順位、全員潜行時の初期位置移動、行動できる魔女の抽出、移動経路（最大歩数）、1歩ごとの水罠停止・接触判定 | `実装コード/tests/test_enemy_ai.gd` |
 | **UT-MAGIC** | `TurnManager` | 4属性魔法（炎撃破、水トラップ生成、風吹っ飛ばし、土潜行・スタン）、詠唱制約、祈る潜行維持 | `実装コード/tests/test_magic_system.gd` |
@@ -26,19 +26,23 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **正常系** | **UT-BOARD-N01** | `test_find_shortest_path_simple_line` | 3マスの直線盤面（`(0,0)-(1,0)-(2,0)`）、始点 `(0,0)`、終点 `(2,0)` | 経路配列 `[(0,0), (1,0), (2,0)]`（ステップ数2）が返却されること |
 | **正常系** | **UT-BOARD-N02** | `test_reachable_cells_with_steps_allowing_turnaround` | 3マスの直線盤面、始点 `(0,0)`、出目 2 | `(2,0)`（直進）および `(0,0)`（折り返し）が到達可能マスに含まれること |
-| **正常系** | **UT-BOARD-N03** | `test_find_farthest_linear_cell` | 5マスの直線盤面（`(0,0)`〜`(4,0)`）、走査方向 `Vector2i(1,0)` | 端のマス `(4,0)` が最遠マスとして正しく返却されること |
-| **正常系** | **UT-BOARD-N04** | `test_line_of_sight_clear` | 4マスの直線盤面、始点 `(0,0)`、終点 `(3,0)` | 間に壁がなければ `has_clear_line_of_sight` が `true` を返すこと |
 | **正常系** | **UT-BOARD-N05** | `test_reachable_cells_and_path_to_exit_with_excess_steps` | 距離2マスの位置にEXITマス、出目5（余り3）で振った場合 | 到達可能マスにEXITが含まれ、最短歩数で停止する有効経路が算出されること |
 | **準正常系** | **UT-BOARD-E01** | `test_find_shortest_path_unreachable` | `(0,0)` と `(1,0)` の間に接続が存在しない未接続盤面 | 到達不能として空配列 `[]` が安全に返却されること |
 
 | **準正常系** | **UT-BOARD-E02** | `test_find_path_goal_is_obstacle` | 目的地 `(2,0)` に障害物（未潜行魔女）が存在 | 目的地自体が進入禁止のため空配列 `[]` が返却されること |
-| **準正常系** | **UT-BOARD-E03** | `test_validate_path_disconnected` | 途中のマス接続が途切れている座標配列 | `validate_path` の戻り値が `false` であること |
 | **境界値** | **UT-BOARD-B01** | `test_reachable_cells_min_step_one` | 3マスの直線盤面、始点 `(1,0)`、出目 1 | 隣接マス `(0,0)` と `(2,0)` のみ到達可能（現在地への折り返し不可） |
 | **境界値** | **UT-BOARD-B02** | `test_reachable_cells_odd_vs_even_turnaround` | 直線盤面、出目 1（奇数） vs 出目 2（偶数） | 奇数出目では現在地停止不可、偶数出目でのみ現在地停止可能であること |
 | **境界値** | **UT-BOARD-B03** | `test_reachable_cells_blocked_by_obstacles` | 唯一の通路に障害物（未潜行魔女）が配置されている | 障害物マスおよびその先のマスが除外され、到達可能マス集合が0件となること |
 | **デシジョン** | **UT-BOARD-D01** | `test_find_path_detours_obstacles` | メインストリートと迂回路がある盤面（下記テーブル参照） | 障害物マスを回避し、迂回路を経由する安全な経路が算出されること |
-| **準正常系** | **UT-BOARD-E04** | `test_line_of_sight_blocked` | 間に障害物・通路の切れ目・斜めの位置関係 | 視界は通らない。障害物の手前・同じマスは通る。最遠マス走査も通路の切れ目で止まる |
 | **正常系** | **UT-BOARD-N06** | `test_cell_data_round_trip` | 接続・イベントID・消費済み・イベント引数を持つマスを JSON 経由で辞書変換 | すべての項目が元どおりに復元される |
+| **正常系** | **UT-BOARD-N07** | `test_find_path_with_steps_turnaround` | 4マスの直線盤面。出目2で元のマス、出目3で隣のマス、障害物の横で出目2 | 元のマスへは `(0,0)→(1,0)→(0,0)`。出目3は出目ちょうどの通路でつながった経路。障害物の側には折り返さない |
+| **境界値** | **UT-BOARD-B04** | `test_find_path_with_steps_zero_and_one` | 出目0で同じマス・別のマス、出目1で隣のマス | 出目0は同じマスなら `[start]`、別のマスなら空。出目1は `[start, 隣]` |
+| **正常系** | **UT-BOARD-N08** | `test_find_path_with_steps_exit_prefers_shortest` | 距離2の出口マスへ出目4、距離2の通常マスへ出目4 | 出口へは折り返さず最短の2歩。通常マスへは出目ちょうどの4歩 |
+| **準正常系** | **UT-BOARD-E05** | `test_find_path_with_steps_no_exact_path` | 出目1で同じマスへ／つながっていないマスへ | 出目ちょうどの経路がなければ最短経路（`[start]`）。つながっていなければ空（現状の動き。画面側は到達可能マスしか選ばせない） |
+| **準正常系** | **UT-BOARD-E06** | `test_connect_cells_missing_cell` | 片方のマスがない2点を接続 | 接続は作られず、隣のマスもない（クラッシュしない） |
+| **境界値** | **UT-BOARD-B05** | `test_reachable_cells_zero_steps_and_values` | 出目0、途中に出口マスがある盤面で出目2 | 出目0は `{start: true}`。値はすべて `true` で、途中の出口マスも含む |
+| **正常系** | **UT-BOARD-N09** | `test_cell_data_defaults_and_partial_dict` | 新しいマス、項目が欠けた辞書・一部だけある辞書から復元 | 初期値（ID 0・通常・属性なし・未消費・接続なし）。欠けた項目は初期値、ある項目は復元 |
+| **正常系** | **UT-BOARD-N10** | `test_cell_data_round_trip_down_left` | 下・左の接続と水属性のマスをJSON経由で変換、接続の辞書が空のマス | 下・左の接続と属性が保たれる。接続の辞書が空ならすべて `false` で書き出す |
 
 #### 【デシジョンテーブル：UT-BOARD-D01 迂回経路探索】
 | 条件項目 | ケース1（直進安全） | ケース2（迂回路回避） | ケース3（完全閉塞） |
@@ -65,6 +69,9 @@
 | **境界値** | **UT-STEP-B02** | `test_step_final_step_on_water_trap` | 残り歩数 0（最終歩）で水トラップに進入 | 通常到着ではなく水トラップ停止（`WATER_TRAP_STOP`）として処理されること |
 | **デシジョン** | **UT-STEP-D01** | `test_realtime_enemy_contact_decision` | ユニット種別 × 潜行状態 × 接触対象（下記テーブル参照） | 即時ゲームオーバー／少女殺害／やり過ごし成功の分岐 |
 | **デシジョン** | **UT-STEP-D02** | `test_return_to_start_capture_decision` | 振り出しに戻った先（初期位置）に魔女がいる（下記テーブル参照） | 1歩ごとの接触判定と同じく捕縛される（PLAN.md A101） |
+| **正常系** | **UT-STEP-N06** | `test_step_unit_signals_and_phase` | 主人公・少女・潜行中の少女が通常マス・水罠・魔女のマスへ1歩進む | `unit_step_moved`（ID・移動元・移動先・残り歩数）、`water_trap_triggered`、`burrow_pass_succeeded`、`unit_killed` が出る。主人公が捕まると `game_over_triggered` が出て `current_phase == GAME_OVER` |
+| **正常系** | **UT-STEP-N07** | `test_stop_cell_signals` | +2（指定なし・`steps: 3`）・振り出し・もう1回・イベント・出口に止まる | `additional_move_granted` は指定なしで2、指定ありでその数。`returned_to_start_applied`・`roll_again_granted`・`cell_event_triggered`（マス）・`stage_cleared`（ステージID）が出る |
+| **正常系** | **UT-STEP-N08** | `test_return_to_start_capture_signals` | 振り出しに戻った先に魔女。潜行中の少女／主人公 | 潜行中は `burrow_pass_succeeded` だけ。主人公は `game_over_triggered` |
 
 #### 【デシジョンテーブル：UT-STEP-D01 リアルタイム接触判定】
 | 操作ユニット | 潜行状態 (`is_burrowed`) | 進入マスの状態 | 戻り値ステータス | フェーズ / 状態変化 |
@@ -105,6 +112,10 @@
 | **正常系** | **UT-ENEMY-N06** | `test_witch_path_returns_to_initial` | 味方が全員潜行中で、魔女が初期位置から離れている | 初期位置へ向かう2歩の経路を返し、その経路を `CONTINUE` で進める |
 | **準正常系** | **UT-ENEMY-E02** | `test_witch_move_invalid_input` | 魔女 null・盤面なし・主人公までの通路なし | `ERROR`／空の経路を返しクラッシュしない（魔女は動かない）。通路がなければ出発点だけを返す |
 | **デシジョン** | **UT-ENEMY-D02** | `test_witch_step_contact_decision` | キャラ種別 × 潜行 × 移動先の水罠（下記テーブル参照） | 魔女の1歩の判定結果（接触 → 水罠の順） |
+| **正常系** | **UT-ENEMY-N07** | `test_witch_target_priority_independent_of_order` | 全員が同じ距離。優先度の低い順（土→水→風→炎→主人公）に登録し、狙われたキャラを順に潜行させる | 登録順によらず 主人公 → 炎 → 風 → 水 → 土 の順に狙い、全員潜行したら `null` |
+| **境界値** | **UT-ENEMY-B03** | `test_witch_ignores_unreachable_units` | 主人公が孤立マス、少女が遠いが通路でつながる／主人公だけ孤立／初期位置も孤立 | 通路でつながる少女を狙う。誰もいなければ `null` で初期位置へ2歩戻る。初期位置にもたどり着けなければその場にとどまる |
+| **準正常系** | **UT-ENEMY-E03** | `test_witch_move_partial_input` | 盤面ありで魔女 `null`、魔女ありで盤面 `null` | `step_enemy` は `ERROR`、`plan_enemy_path` は空 |
+| **正常系** | **UT-ENEMY-N08** | `test_witch_step_signals` | 魔女が少女・潜行中の少女・主人公のマスへ順に1歩ずつ進む | `enemy_step_moved`（魔女ID・移動元・移動先）、`unit_killed`、`burrow_pass_succeeded` が出る。主人公を捕まえると `game_over_triggered` が出て `GAME_OVER` |
 
 #### 【デシジョンテーブル：UT-ENEMY-D01 ターゲット選定優先順位】
 | 候補ユニット | 生存状態 | 潜行状態 | 魔女からの距離 | 属性優先度 | 判定結果 |
@@ -164,6 +175,11 @@
 | **正常系** | **UT-MAGIC-N11** | `test_fire_defeats_stunned_witch` | 土でスタンさせた魔女を炎で撃破し、ターン終了を2回 | 撃破できる。スタンは消え、2ターン後にスタンなし・再スタン不可なしで復活 |
 | **デシジョン** | **UT-MAGIC-D03** | `test_wind_witch_onto_water_trap` | 風で魔女を水罠のマスへ飛ばし、次の魔女の1歩 | 水罠の上に着地（水罠は残る）。次の移動は足元の水罠で止まらず出ていける |
 | **デシジョン** | **UT-MAGIC-D04** | `test_wind_into_stunned_witch_then_stun_ends` | スタン1の魔女のマスへ風で少女を飛ばし、ターン終了 | 着地時は無事。スタンが解けた瞬間に捕まる |
+| **正常系** | **UT-MAGIC-N12** | `test_fire_targets_living_witch_on_cell` | 潜行中の炎の少女。遠くの魔女（先に登録）と、射程内の対象マスの魔女 | 対象マスの魔女だけ倒れ、詠唱者は地上に出る。`magic_executed`（属性・詠唱者・対象マス）。倒れている魔女のマスには撃てない |
+| **正常系** | **UT-MAGIC-N13** | `test_magic_signals` | 水・風・土の魔法を順に詠唱 | `magic_executed` に、水は設置マス、風は着地マス、土は対象のいるマスが入る |
+| **境界値** | **UT-MAGIC-B05** | `test_magic_range_zero_and_one` | 水の射程0、風の射程1 | 射程0は自分のマスだけ。射程1の風は距離1の魔女だけが対象で、距離2・3のキャラは対象外 |
+| **準正常系** | **UT-MAGIC-E10** | `test_wind_and_earth_invalid_inputs` | 未登録のユニット・詠唱者、上下左右以外の方向、盤面の外にいるユニット、先のマスがない接続、盤面 `null` | 吹き飛ばない（経路は空、または今のマスだけ）・対象なし。先のマスがなければ手前で止まる |
+| **準正常系** | **UT-MAGIC-E11** | `test_magic_fails_on_none_element` | 属性なし（`NONE`）で詠唱 | 失敗し、行動済みにならない |
 
 #### 【デシジョンテーブル：UT-MAGIC-D01 土魔法の効果分岐】
 | 対象 | 対象の潜行状態 | 詠唱者の潜行状態 | 魔女のスタンターン (`stun_turns`) | 備考 |
@@ -205,6 +221,10 @@
 | **正常系** | **UT-TURN-N09** | `test_stun_end_captures_unit_on_same_cell` | スタンが解ける魔女と同じマスに少女／潜行中の少女／主人公、スタン2の魔女と同じマスに少女 | 解けた瞬間に地上の少女は捕縛、潜行中はやり過ごし、主人公はゲームオーバー。スタンが残る間は捕縛しない |
 | **デシジョン** | **UT-TURN-D02** | `test_girl_revive_onto_witch_decision` | 少女が復活する初期位置に、通常の魔女／スタン中の魔女／魔女なし | 通常の魔女なら復活した瞬間に再び捕まる（カウント3、`unit_killed` 発行、ゲームオーバーにならない。PLAN.md A101）。スタン中・魔女なしなら無事に復活 |
 | **正常系** | **UT-TURN-N11** | `test_skipped_unit_consumes_turn` | 1回休みのユニットでターン終了を2回 | 1回目の後は休みが消化され行動済み（選択不可）、2回目の後は行動・選択できる |
+| **正常系** | **UT-TURN-N12** | `test_setup_select_and_start_turn` | 作った直後、別ステージの開始、ユニット選択、プレイヤーターン開始 | 最初は1ターン目。別ステージを始めると前のキャラ・魔女は消えターン数は1。選択で `active_character_id` と行動選択状態、`unit_selected`。ターン開始で選択解除・ユニット選択状態、`turn_changed`（ターン数・状態） |
+| **正常系** | **UT-TURN-N13** | `test_revive_returns_to_initial_coord` | 移動してから倒された少女・魔女でターン終了を3回 | 魔女は2ターン、少女は3ターンで初期位置に復活。ターンは4まで進む |
+| **正常系** | **UT-TURN-N14** | `test_unit_data_state_changes` | `CharacterData` / `EnemyData` を作り、1回休み・潜行中に倒される・復活・スタン中に倒される | 初期状態（生存・未行動・カウント0・潜行なし・休みなし／スタン0・再スタン不可0・巡回0）。休みはターン開始で行動済みになり解ける。倒されると潜行解除・復活まで3。復活したキャラは未行動。倒れた魔女はスタンと再スタン不可が消え復活まで2 |
+| **準正常系** | **UT-TURN-E05** | `test_tick_revive_invalid_state` | 倒れていて復活カウント0、生きていて復活カウント2（キャラ・魔女） | 復活処理をせず、状態もカウントも変わらない |
 
 #### 【デシジョンテーブル：UT-TURN-D01 魔女復活時の捕縛判定】
 | Case | 魔女の状態 | キャラの位置 | キャラの潜行状態 | 結果 |
@@ -240,6 +260,10 @@
 | **準正常系** | **UT-SCENE-E02** | `test_invalid_param_key` | 未設定のパラメータキーを `get_param("unknown", "default_val")` で取得 | 指定したデフォルト値 `"default_val"` が安全に返却されること |
 | **境界値** | **UT-SCENE-B01** | `test_empty_params_dictionary` | パラメータに空の辞書 `{}` を渡して遷移 | エラーなく受け付けられ、パラメータがクリア/空辞書となること |
 | **正常系** | **UT-SCENE-N04** | `test_unit_piece_does_not_block_clicks` | `unit_piece.tscn` をインスタンス化し、子の Control を走査 | すべて `MOUSE_FILTER_IGNORE`（コマの上のクリックが下のマスに届く） |
+| **正常系** | **UT-SCENE-N05** | `test_fade_overlay_setup` | `_setup_fade_overlay()`、テストモードで `_ready()` | レイヤー128の最前面に、画面全体を覆う透明な黒（クリックは通す）を作る。テストモードでは作らない |
+| **正常系** | **UT-SCENE-N06** | `test_transition_signals` | テストモードで遷移 | `transition_started`（遷移中）→ `transition_finished`（遷移中でない）の順に、遷移先パス付きで出る |
+| **正常系** | **UT-SCENE-N07** | `test_has_save_data` | テスト用の保存先で、何もない／スロットだけ／中断データだけ | 何もなければ `false`、どちらかがあれば `true` |
+| **正常系** | **UT-SCENE-N08** | `test_ready_creates_fade_overlay_by_default` | 既定の設定で `_ready()` | 既定はテストモードでなく、暗転用の画面を作る |
 
 ---
 
@@ -253,6 +277,7 @@
 | **準正常系** | **UT-STAGE-E01** | `test_get_invalid_stage_returns_null` | 未知のステージID（例：`"STAGE_999"`）を指定 | 例外クラッシュせず安全に `null` が返却されること |
 | **境界値** | **UT-STAGE-B01** | `test_all_stage_ids_registered` | `StageRepository.get_all_stage_ids()` 呼び出し | 登録数が 6 件（STAGE_1 〜 STAGE_6）過不足なく返却されること |
 | **正常系** | **UT-STAGE-N04** | `test_all_units_placed_on_valid_cells` | 全6ステージの主人公・少女・魔女の初期配置座標を検証 | 全ユニットの初期座標が盤面上（`board.has_cell == true`）に存在すること |
+| **正常系** | **UT-STAGE-N05** | `test_stage_data_fields` | `StageData.new()`、全引数を指定した `StageData.new(...)` | 既定値（1階・主人公 `(1,3)`・カメラ `(480,200)`／`0.95`・空の盤面）と、渡した値がそのまま入る |
 
 
 
@@ -275,6 +300,13 @@
 | UT-SAVE-B01 | B | スロット境界（1・3 は有効、スロット数は3） |
 | UT-SAVE-B02 | B | 範囲外スロット（0・4・-1）と null データは拒否 |
 | UT-SAVE-D01 | D | 使用済みスロットへの「はじめから」は初期セーブで上書き、空きスロットには新規作成 |
+| UT-SAVE-N09 | N | 辞書変換は深いコピー（元データの入れ子を後から書き換えても、変換結果・復元結果は変わらない） |
+| UT-SAVE-N10 | N | 「はじめから」のセーブ日時は端末の現在時刻を「YYYY-MM-DD HH:MM:SS」で記録 |
+| UT-SAVE-B03 | B | これまでのバージョン1のセーブファイルは読み込める |
+| UT-SAVE-N11 | N | 保存先のフォルダがなければ作って保存する（スロット・中断データ） |
+| UT-SAVE-E05 | E | 書き込めない保存先（同じ名前のファイルがある）への保存は false |
+| UT-SAVE-B04 | B | セーブの有無・最新スロット・一覧はスロット1〜3のすべてを見る。日時が同じなら若い番号 |
+| UT-SAVE-N12 | N | 後ろのスロットのほうが新しければ、そのスロットが最新 |
 
 
 ## UT-SUSP：中断セーブ（`test_suspend_system.gd`）
@@ -292,3 +324,10 @@
 | UT-SUSP-E03 | E | 破損ファイルの読込は null |
 | UT-SUSP-B01 | B | 新たに中断セーブすると上書き（1枠のみ） |
 | UT-SUSP-D01 | D | どのスロットをロードしても中断データが消える（読込失敗時は保持） |
+| UT-SUSP-N08 | N | 古いデータで項目が欠けていたら既定値で復元（生存・未行動・カウント0・潜行なし・休みなし・スタン0・巡回0） |
+| UT-SUSP-N09 | N | 潜行・1回休み・魔女の生死と復活カウント・巡回位置・マスの差分・バージョン・保存日時・フラグもJSON経由で復元 |
+| UT-SUSP-N10 | N | 辞書変換は深いコピー（元データの入れ子を後から書き換えても、変換結果・復元結果は変わらない） |
+| UT-SUSP-E04 | E | 必須項目（バージョン・ステージID・ターン数・キャラ・魔女）が1つでも欠けたら null。そのような中断ファイルは読み込まない |
+| UT-SUSP-B02 | B | 既定値（1ターン目・オートセーブ先スロット1）。オートセーブ先が欠けていればスロット1。バージョン1は読み込める |
+| UT-SUSP-N11 | N | 取り込み時の保存日時は現在時刻。初期盤面がなければマスの差分を取らない |
+| UT-SUSP-E05 | E | 今より新しいバージョンの中断ファイルは読み込まない |

@@ -19,3 +19,6 @@ dist-ssr
 
 # Claude Code (personal overrides)
 .claude/settings.local.json
+
+# Mutation test raw data (report.md is kept)
+.output/mutation/report.json

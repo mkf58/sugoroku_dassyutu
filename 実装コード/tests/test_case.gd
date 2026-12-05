@@ -75,3 +75,15 @@ func make_typed_line_board(types: Array) -> GridBoard:
         if x > 0:
             board.connect_cells(Vector2i(x - 1, 0), Vector2i(x, 0))
     return board
+
+## シグナルを記録する。戻り値の配列に [シグナル名, 引数1, ..., 引数5]（足りない引数は null）が順に追加される
+func record_signals(obj: Object, names: Array) -> Array:
+    var log: Array = []
+    for n in names:
+        var sig: String = n
+        obj.connect(sig, func(a = null, b = null, c = null, d = null, e = null): log.append([sig, a, b, c, d, e]))
+    return log
+
+## 記録したシグナルのうち、指定した名前のものだけを返す
+func signals_named(log: Array, sig: String) -> Array:
+    return log.filter(func(x): return x[0] == sig)

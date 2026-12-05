@@ -20,6 +20,13 @@ func run_all() -> void:
     test_slot_load_clears_suspend()
     test_consume_suspend()
     test_stun_immunity_round_trip()
+    test_apply_defaults_for_missing_keys()
+    test_restore_all_fields_via_json()
+    test_suspend_deep_copy()
+    test_from_dict_each_missing_key()
+    test_suspend_defaults_and_version_1()
+    test_capture_saved_at_and_without_fresh_board()
+    test_load_suspend_future_version()
     _cleanup()
 
 func _cleanup() -> void:
@@ -233,3 +240,131 @@ func test_stun_immunity_round_trip() -> void:
     var dst2 = _make_tm(_make_board())
     old.apply_to(dst2)
     assert_eq(dst2.enemies["WITCH_1"].stun_immune_turns, 0, "UT-SUSP-N07: キーがなければ0")
+
+## UT-SUSP-N08: 古いデータで項目が欠けていたら、既定値で復元する
+func test_apply_defaults_for_missing_keys() -> void:
+    var dst = _make_tm(_make_board())
+    _progress(dst)
+    var girl: CharacterData = dst.characters["GIRL_FIRE"]
+    girl.is_burrowed = true
+    var witch: EnemyData = dst.enemies["WITCH_1"]
+    witch.defeat()
+    witch.stun_turns = 2
+    witch.stun_immune_turns = 1
+    var s = SuspendData.new()
+    s.characters = {"GIRL_FIRE": {"coord": [1, 0]}}
+    s.enemies = {"WITCH_1": {"coord": [0, 0]}}
+    assert_true(s.apply_to(dst), "UT-SUSP-N08: 復元成功")
+    assert_eq([girl.is_alive, girl.has_acted, girl.revive_turn_count, girl.is_burrowed, girl.is_skipped], [true, false, 0, false, false], "UT-SUSP-N08: キャラの欠けた項目は既定値")
+    assert_eq([witch.is_alive, witch.revive_turn_count, witch.stun_turns, witch.stun_immune_turns, witch.patrol_index], [true, 0, 0, 0, 0], "UT-SUSP-N08: 魔女の欠けた項目は既定値")
+
+## UT-SUSP-N09: 潜行・1回休み・魔女の生死と復活カウント・マスの差分・フラグも、JSON経由で復元される
+func test_restore_all_fields_via_json() -> void:
+    var src = _make_tm(_make_board())
+    _progress(src)
+    var earth = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(0, 0))
+    src.characters["GIRL_EARTH"] = earth
+    earth.is_burrowed = true
+    var witch: EnemyData = src.enemies["WITCH_1"]
+    witch.defeat()
+    witch.revive_turn_count = 1
+    witch.patrol_index = 4
+    src.board.get_cell(Vector2i(1, 0)).cell_type = Enums.CellType.WATER_TRAP
+    var s = SuspendData.capture(src, _make_board())
+    s.saved_at = "2026-12-05 10:00:00"
+    s.progress_flags = {"read": true}
+    s.clear_flags = {"STAGE_1": true}
+    s.achievement_counters = {"turns": 7}
+    var r = SuspendData.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+    assert_eq([r.version, r.saved_at], [SuspendData.CURRENT_VERSION, "2026-12-05 10:00:00"], "UT-SUSP-N09: バージョン・保存日時")
+    assert_eq([r.progress_flags, r.clear_flags, r.achievement_counters], [{"read": true}, {"STAGE_1": true}, {"turns": 7.0}], "UT-SUSP-N09: フラグ・実績カウンタ")
+    var dst = _make_tm(_make_board())
+    dst.characters["GIRL_EARTH"] = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(0, 0))
+    assert_true(r.apply_to(dst), "UT-SUSP-N09: 復元成功")
+    assert_true(dst.characters["GIRL_EARTH"].is_burrowed, "UT-SUSP-N09: 潜行中")
+    assert_true(dst.characters["GIRL_FIRE"].is_skipped, "UT-SUSP-N09: 1回休み")
+    var w: EnemyData = dst.enemies["WITCH_1"]
+    assert_eq([w.is_alive, w.revive_turn_count, w.patrol_index], [false, 1, 4], "UT-SUSP-N09: 魔女の生死・復活カウント・巡回位置")
+    assert_eq(dst.board.get_cell(Vector2i(1, 0)).cell_type, Enums.CellType.WATER_TRAP, "UT-SUSP-N09: マスの差分")
+
+## UT-SUSP-N10: 辞書変換は深いコピー（元のデータを後から書き換えても、変換した結果は変わらない）
+func test_suspend_deep_copy() -> void:
+    var s = SuspendData.capture(_make_tm(_make_board()), _make_board())
+    s.cell_overrides = [{"coord": [1, 0], "cell_type": Enums.CellType.WATER_TRAP, "is_consumed": false}]
+    s.inventory = [{"id": "DICE_4", "value": 4, "meta": {"n": 1}}] as Array[Dictionary]
+    s.progress_flags = {"room": {"door": false}}
+    s.clear_flags = {"STAGE_1": {"turns": 10}}
+    s.achievement_counters = {"deaths": {"GIRL_FIRE": 1}}
+    var dict = s.to_dict()
+    s.characters["HERO"]["coord"][0] = 9
+    s.enemies["WITCH_1"]["coord"][0] = 9
+    s.cell_overrides[0]["coord"][0] = 9
+    s.inventory[0]["meta"]["n"] = 9
+    s.progress_flags["room"]["door"] = true
+    s.clear_flags["STAGE_1"]["turns"] = 99
+    s.achievement_counters["deaths"]["GIRL_FIRE"] = 9
+    assert_eq(dict["characters"]["HERO"]["coord"], [0, 0], "UT-SUSP-N10: キャラ")
+    assert_eq(dict["enemies"]["WITCH_1"]["coord"], [2, 0], "UT-SUSP-N10: 魔女")
+    assert_eq(dict["cell_overrides"][0]["coord"], [1, 0], "UT-SUSP-N10: マスの差分")
+    assert_eq(dict["inventory"][0]["meta"]["n"], 1, "UT-SUSP-N10: 所持品")
+    assert_eq(dict["story"]["progress_flags"]["room"]["door"], false, "UT-SUSP-N10: 進行フラグ")
+    assert_eq(dict["story"]["clear_flags"]["STAGE_1"]["turns"], 10, "UT-SUSP-N10: クリアフラグ")
+    assert_eq(dict["achievements"]["counters"]["deaths"]["GIRL_FIRE"], 1, "UT-SUSP-N10: 実績カウンタ")
+    var r = SuspendData.from_dict(dict)
+    dict["characters"]["HERO"]["coord"][0] = 7
+    dict["enemies"]["WITCH_1"]["coord"][0] = 7
+    dict["cell_overrides"][0]["coord"][0] = 7
+    dict["inventory"][0]["meta"]["n"] = 7
+    dict["story"]["progress_flags"]["room"]["door"] = true
+    dict["story"]["clear_flags"]["STAGE_1"]["turns"] = 77
+    dict["achievements"]["counters"]["deaths"]["GIRL_FIRE"] = 7
+    assert_eq([r.characters["HERO"]["coord"], r.enemies["WITCH_1"]["coord"], r.cell_overrides[0]["coord"]], [[0, 0], [2, 0], [1, 0]], "UT-SUSP-N10: 復元したキャラ・魔女・マスの差分")
+    assert_eq([r.inventory[0]["meta"]["n"], r.progress_flags["room"]["door"], r.clear_flags["STAGE_1"]["turns"], r.achievement_counters["deaths"]["GIRL_FIRE"]], [1, false, 10, 1], "UT-SUSP-N10: 復元した所持品・フラグ・実績カウンタ")
+
+## UT-SUSP-E04: 必須の項目が1つでも欠けたら復元しない
+func test_from_dict_each_missing_key() -> void:
+    var full = SuspendData.capture(_make_tm(_make_board()), _make_board()).to_dict()
+    assert_not_null(SuspendData.from_dict(full), "UT-SUSP-E04: 全部あれば復元できる")
+    for key in ["version", "stage_id", "current_turn", "characters", "enemies"]:
+        var d: Dictionary = full.duplicate(true)
+        d.erase(key)
+        assert_null(SuspendData.from_dict(d), "UT-SUSP-E04: %s が欠けたら null" % key)
+    DirAccess.make_dir_recursive_absolute(TEST_DIR)
+    var f = FileAccess.open(SaveManager.suspend_path(TEST_DIR), FileAccess.WRITE)
+    f.store_string('{"version": 1}')
+    f.close()
+    assert_null(SaveManager.load_suspend(TEST_DIR), "UT-SUSP-E04: 項目が欠けた中断ファイルは読み込まない")
+    _cleanup()
+
+## UT-SUSP-B02: 既定値（1ターン目・オートセーブ先スロット1）と、これまでのバージョン1の中断ファイル
+func test_suspend_defaults_and_version_1() -> void:
+    var s = SuspendData.new()
+    assert_eq([s.current_turn, s.active_slot], [1, 1], "UT-SUSP-B02: 既定値")
+    var d = SuspendData.capture(_make_tm(_make_board()), _make_board()).to_dict()
+    d.erase("active_slot")
+    d["version"] = 1
+    var r = SuspendData.from_dict(d)
+    assert_eq(r.active_slot, 1, "UT-SUSP-B02: オートセーブ先が欠けていればスロット1")
+    SaveManager.save_suspend(r, TEST_DIR)
+    assert_not_null(SaveManager.load_suspend(TEST_DIR), "UT-SUSP-B02: バージョン1は読み込める")
+    _cleanup()
+
+## UT-SUSP-N11: 取り込み時の保存日時、初期盤面がないときはマスの差分を取らない
+func test_capture_saved_at_and_without_fresh_board() -> void:
+    var tm = _make_tm(_make_board())
+    tm.board.get_cell(Vector2i(1, 0)).cell_type = Enums.CellType.WATER_TRAP
+    var before = Time.get_datetime_string_from_system(false, true)
+    var s = SuspendData.capture(tm, null)
+    var after = Time.get_datetime_string_from_system(false, true)
+    assert_true(s.saved_at == before or s.saved_at == after, "UT-SUSP-N11: 保存日時は現在時刻（%s）" % s.saved_at)
+    assert_true(s.cell_overrides.is_empty(), "UT-SUSP-N11: 初期盤面がなければ差分なし")
+
+## UT-SUSP-E05: 今より新しいバージョンの中断ファイルは読み込まない
+func test_load_suspend_future_version() -> void:
+    var d = SuspendData.capture(_make_tm(_make_board()), _make_board()).to_dict()
+    d["version"] = SuspendData.CURRENT_VERSION + 1
+    var r = SuspendData.from_dict(d)
+    assert_eq(r.version, SuspendData.CURRENT_VERSION + 1, "UT-SUSP-E05: バージョンはそのまま復元される")
+    SaveManager.save_suspend(r, TEST_DIR)
+    assert_null(SaveManager.load_suspend(TEST_DIR), "UT-SUSP-E05: 新しいバージョンは読み込まない")
+    _cleanup()

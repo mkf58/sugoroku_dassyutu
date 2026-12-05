@@ -17,11 +17,6 @@ func _init(p_id: String, p_name: String, p_init_coord: Vector2i) -> void:
     name = p_name
     initial_coord = p_init_coord
     current_coord = p_init_coord
-    is_alive = true
-    has_acted = false
-    revive_turn_count = 0
-    is_burrowed = false
-    is_skipped = false
 
 func reset_turn_state() -> void:
     if is_skipped:

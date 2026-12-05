@@ -11,6 +11,7 @@ func run_all() -> void:
     test_get_invalid_stage_returns_null()
     test_all_stage_ids_registered()
     test_all_units_placed_on_valid_cells()
+    test_stage_data_fields()
 
 ## UT-STAGE-N01: Stage 1のデータ取得と基本プロパティ検証
 func test_get_stage_data_returns_valid_stage() -> void:
@@ -89,3 +90,18 @@ func test_all_units_placed_on_valid_cells() -> void:
             var e_coord = enemy.get("coord", Vector2i.ZERO)
             assert_true(stage.board.has_cell(e_coord), "UT-STAGE-N04: [%s] 魔女 %s の初期位置 %s が盤面上に存在すること" % [stage_id, enemy.get("id", ""), str(e_coord)])
 
+## UT-STAGE-N05: ステージデータの既定値と、引数で渡した値
+func test_stage_data_fields() -> void:
+    var d = StageData.new()
+    assert_eq([d.stage_id, d.stage_name, d.floor_number, d.hero_coord, d.next_stage_id], ["", "", 1, Vector2i(1, 3), ""], "UT-STAGE-N05: 既定値（ID・名前・階・主人公の位置・次のステージ）")
+    assert_eq([d.initial_camera_pos, d.initial_camera_zoom], [Vector2(480, 200), Vector2(0.95, 0.95)], "UT-STAGE-N05: カメラの既定値")
+    assert_not_null(d.board, "UT-STAGE-N05: 盤面を渡さなければ空の盤面を作る")
+    assert_true(d.enemies.is_empty() and d.companions.is_empty(), "UT-STAGE-N05: 魔女・同行者は空")
+    var board = GridBoard.new()
+    var enemies: Array[Dictionary] = [{"id": "WITCH_1"}]
+    var companions: Array[Dictionary] = [{"id": "GIRL_FIRE"}]
+    var s = StageData.new("STAGE_X", "書斎", 3, board, Vector2i(2, 5), enemies, companions, "STAGE_Y", Vector2(10, 20), Vector2(1.5, 1.5))
+    assert_eq([s.stage_id, s.stage_name, s.floor_number, s.hero_coord, s.next_stage_id], ["STAGE_X", "書斎", 3, Vector2i(2, 5), "STAGE_Y"], "UT-STAGE-N05: 渡した値（ID・名前・階・主人公の位置・次のステージ）")
+    assert_true(s.board == board, "UT-STAGE-N05: 渡した盤面")
+    assert_eq([s.enemies, s.companions], [enemies, companions], "UT-STAGE-N05: 渡した魔女・同行者")
+    assert_eq([s.initial_camera_pos, s.initial_camera_zoom], [Vector2(10, 20), Vector2(1.5, 1.5)], "UT-STAGE-N05: 渡したカメラ")
