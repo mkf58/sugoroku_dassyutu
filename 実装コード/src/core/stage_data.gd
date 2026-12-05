@@ -4,16 +4,17 @@ extends RefCounted
 ## ステージ定義モデルクラス
 ## 各階層の盤面、初期配置、同行者、次階層の接続を保持する。
 
-var stage_id: String = ""
-var stage_name: String = ""
-var floor_number: int = 1
-var board: GridBoard = null
-var hero_coord: Vector2i = Vector2i(1, 3)
-var enemies: Array[Dictionary] = []
-var companions: Array[Dictionary] = []
-var next_stage_id: String = ""
-var initial_camera_pos: Vector2 = Vector2(480, 200)
-var initial_camera_zoom: Vector2 = Vector2(0.95, 0.95)
+## 初期値は _init の引数の既定値で決まる
+var stage_id: String
+var stage_name: String
+var floor_number: int
+var board: GridBoard
+var hero_coord: Vector2i
+var enemies: Array[Dictionary]
+var companions: Array[Dictionary]
+var next_stage_id: String
+var initial_camera_pos: Vector2
+var initial_camera_zoom: Vector2
 
 func _init(
     p_id: String = "",

@@ -14,6 +14,10 @@ func run_all() -> void:
     test_witch_path_returns_to_initial()
     test_witch_move_invalid_input()
     test_witch_step_contact_decision()
+    test_witch_target_priority_independent_of_order()
+    test_witch_ignores_unreachable_units()
+    test_witch_move_partial_input()
+    test_witch_step_signals()
 
 ## UT-ENEMY-N01: 最短距離ユニット選定
 func test_witch_targets_nearest_unburrowed_unit() -> void:
@@ -232,3 +236,74 @@ func test_witch_step_contact_decision() -> void:
         assert_eq(tm.current_phase == Enums.TurnPhase.GAME_OVER, c[6], "UT-ENEMY-D02: %s ゲームオーバーかどうか" % c[0])
         if unit and c[2]:
             assert_eq(passed, [unit.character_id], "UT-ENEMY-D02: %s やり過ごしシグナル" % c[0])
+
+## UT-ENEMY-N07: 同じ距離のときの優先順位は、登録順によらず 主人公＞炎＞風＞水＞土
+func test_witch_target_priority_independent_of_order() -> void:
+    var tm = TurnManager.new()
+    var board = make_line_board(3)
+    var ids = ["GIRL_EARTH", "GIRL_WATER", "GIRL_WIND", "GIRL_FIRE", "HERO"]  # 優先度の低い順に登録する
+    var chars: Array[CharacterData] = []
+    for id in ids:
+        chars.append(CharacterData.new(id, id, Vector2i(0, 0)))  # 全員が距離2の同じマス
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(2, 0))
+    tm.setup_stage(board, chars, [witch], "STAGE_TEST")
+    for expected in ["HERO", "GIRL_FIRE", "GIRL_WIND", "GIRL_WATER", "GIRL_EARTH"]:
+        var target = tm.select_witch_target(witch)
+        assert_eq(target.character_id if target else "", expected, "UT-ENEMY-N07: 同じ距離なら %s を狙う" % expected)
+        tm.characters[expected].is_burrowed = true  # 狙われたキャラを潜行させて次の候補を見る
+    assert_null(tm.select_witch_target(witch), "UT-ENEMY-N07: 全員潜行したらターゲットなし")
+
+## UT-ENEMY-B03: 通路でたどり着けないキャラは狙わない。たどり着けるキャラがいなければ初期位置へ戻る
+func test_witch_ignores_unreachable_units() -> void:
+    var board = make_line_board(4)
+    board.add_cell(CellData.new(Vector2i(9, 9)))  # どこにもつながっていない孤立マス
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(9, 9))
+    var girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(3, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    tm.setup_stage(board, [hero, girl], [witch], "STAGE_TEST")
+    var target = tm.select_witch_target(witch)
+    assert_eq(target.character_id if target else "", "GIRL_FIRE", "UT-ENEMY-B03: 遠くてもたどり着ける少女を狙う")
+
+    var tm2 = TurnManager.new()
+    var hero2 = CharacterData.new("HERO", "主人公", Vector2i(9, 9))
+    var w2 = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    tm2.setup_stage(board, [hero2], [w2], "STAGE_TEST")
+    assert_null(tm2.select_witch_target(w2), "UT-ENEMY-B03: たどり着けるキャラがいなければターゲットなし")
+    w2.current_coord = Vector2i(3, 0)
+    assert_eq(tm2.plan_enemy_path(w2), [Vector2i(3, 0), Vector2i(2, 0), Vector2i(1, 0)] as Array[Vector2i], "UT-ENEMY-B03: ターゲットがいなければ初期位置へ2歩戻る")
+    w2.initial_coord = Vector2i(9, 9)
+    assert_eq(tm2.plan_enemy_path(w2), [Vector2i(3, 0)] as Array[Vector2i], "UT-ENEMY-B03: 初期位置にもたどり着けなければその場にとどまる")
+
+## UT-ENEMY-E03: 魔女だけ・盤面だけが未設定
+func test_witch_move_partial_input() -> void:
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(1, 0))
+    tm.setup_stage(make_line_board(3), [hero], [witch], "STAGE_TEST")
+    assert_eq(tm.step_enemy(null, Vector2i(0, 0)).get("result"), "ERROR", "UT-ENEMY-E03: 盤面ありでも魔女nullはERROR")
+    assert_true(tm.plan_enemy_path(null).is_empty(), "UT-ENEMY-E03: 盤面ありでも魔女nullの経路は空")
+    tm.board = null
+    assert_true(tm.plan_enemy_path(witch).is_empty(), "UT-ENEMY-E03: 魔女ありでも盤面なしの経路は空")
+
+## UT-ENEMY-N08: 魔女の1歩で出るシグナル（移動・捕縛・ゲームオーバー・やり過ごし）
+func test_witch_step_signals() -> void:
+    var board = make_line_board(4)
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(3, 0))
+    var girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(1, 0))
+    var earth = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(2, 0))
+    earth.is_burrowed = true
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    tm.setup_stage(board, [hero, girl, earth], [witch], "STAGE_TEST")
+    var log = record_signals(tm, ["enemy_step_moved", "unit_killed", "burrow_pass_succeeded", "game_over_triggered"])
+
+    tm.step_enemy(witch, Vector2i(1, 0))
+    assert_eq(log[0], ["enemy_step_moved", "WITCH_1", Vector2i(0, 0), Vector2i(1, 0), null, null], "UT-ENEMY-N08: 移動のシグナル（魔女ID・移動元・移動先）")
+    assert_eq(signals_named(log, "unit_killed"), [["unit_killed", "GIRL_FIRE", null, null, null, null]], "UT-ENEMY-N08: 少女が倒されたシグナル")
+    tm.step_enemy(witch, Vector2i(2, 0))
+    assert_eq(signals_named(log, "burrow_pass_succeeded"), [["burrow_pass_succeeded", "GIRL_EARTH", "WITCH_1", null, null, null]], "UT-ENEMY-N08: 潜行中はやり過ごしのシグナル")
+    assert_ne(tm.current_phase, Enums.TurnPhase.GAME_OVER, "UT-ENEMY-N08: まだゲームオーバーではない")
+    tm.step_enemy(witch, Vector2i(3, 0))
+    assert_eq(signals_named(log, "game_over_triggered").size(), 1, "UT-ENEMY-N08: 主人公を捕まえるとゲームオーバーのシグナル")
+    assert_eq(tm.current_phase, Enums.TurnPhase.GAME_OVER, "UT-ENEMY-N08: ゲームオーバー状態になる")

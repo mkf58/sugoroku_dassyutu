@@ -14,6 +14,9 @@ func run_all() -> void:
     test_step_final_step_on_water_trap()
     test_realtime_enemy_contact_decision()
     test_return_to_start_capture_decision()
+    test_step_unit_signals_and_phase()
+    test_stop_cell_signals()
+    test_return_to_start_capture_signals()
 
 ## UT-STEP-N01: 通常マスの歩行継続
 func test_step_continue_on_normal_cell() -> void:
@@ -246,3 +249,71 @@ func test_return_to_start_capture_decision() -> void:
     tm2.setup_stage(board, [hero], [w2], "STAGE_TEST")
     tm2.step_unit(hero, Vector2i(2, 0), 0)
     assert_eq(tm2.current_phase, Enums.TurnPhase.GAME_OVER, "UT-STEP-D02: 移動で振り出しに止まり、戻った先の魔女に捕まる")
+
+## UT-STEP-N06: 1歩の移動で出るシグナルと、主人公が捕まったときのゲームオーバー状態
+func test_step_unit_signals_and_phase() -> void:
+    var board = make_typed_line_board([Enums.CellType.NORMAL, Enums.CellType.NORMAL, Enums.CellType.WATER_TRAP, Enums.CellType.NORMAL])
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    var earth = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(0, 0))
+    earth.is_burrowed = true
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(3, 0))
+    tm.setup_stage(board, [hero, girl, earth], [witch], "STAGE_TEST")
+    var log = record_signals(tm, ["unit_step_moved", "unit_killed", "burrow_pass_succeeded", "water_trap_triggered", "game_over_triggered"])
+
+    tm.step_unit(hero, Vector2i(1, 0), 2)
+    assert_eq(log, [["unit_step_moved", "HERO", Vector2i(0, 0), Vector2i(1, 0), 2, null]], "UT-STEP-N06: 移動のシグナル（ID・移動元・移動先・残り歩数）")
+    tm.step_unit(hero, Vector2i(2, 0), 1)
+    assert_eq(signals_named(log, "water_trap_triggered"), [["water_trap_triggered", "HERO", Vector2i(2, 0), null, null, null]], "UT-STEP-N06: 水罠のシグナル")
+    tm.step_unit(earth, Vector2i(3, 0), 0)
+    assert_eq(signals_named(log, "burrow_pass_succeeded"), [["burrow_pass_succeeded", "GIRL_EARTH", "WITCH_1", null, null, null]], "UT-STEP-N06: 潜行中のやり過ごしのシグナル")
+    tm.step_unit(girl, Vector2i(3, 0), 0)
+    assert_eq(signals_named(log, "unit_killed"), [["unit_killed", "GIRL_FIRE", null, null, null, null]], "UT-STEP-N06: 少女が倒されたシグナル")
+    assert_ne(tm.current_phase, Enums.TurnPhase.GAME_OVER, "UT-STEP-N06: 少女が倒されてもゲームオーバーではない")
+    tm.step_unit(hero, Vector2i(3, 0), 0)
+    assert_eq(signals_named(log, "game_over_triggered").size(), 1, "UT-STEP-N06: 主人公が捕まるとゲームオーバーのシグナル")
+    assert_eq(tm.current_phase, Enums.TurnPhase.GAME_OVER, "UT-STEP-N06: ゲームオーバー状態になる")
+
+## UT-STEP-N07: 止まったマスの効果で出るシグナル
+func test_stop_cell_signals() -> void:
+    var board = make_line_board(3)
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(2, 0))
+    tm.setup_stage(board, [hero], [witch], "STAGE_TEST")
+    var log = record_signals(tm, ["additional_move_granted", "returned_to_start_applied", "roll_again_granted", "stage_cleared", "cell_event_triggered"])
+
+    tm.resolve_stop_cell(hero, CellData.new(Vector2i(1, 0), Enums.CellType.ADDITIONAL_MOVE))
+    var plus3 = CellData.new(Vector2i(1, 0), Enums.CellType.ADDITIONAL_MOVE)
+    plus3.event_params = {"steps": 3}
+    tm.resolve_stop_cell(hero, plus3)
+    assert_eq(signals_named(log, "additional_move_granted"), [["additional_move_granted", "HERO", 2, null, null, null], ["additional_move_granted", "HERO", 3, null, null, null]], "UT-STEP-N07: 追加移動は指定がなければ2マス、指定があればその数")
+    hero.current_coord = Vector2i(1, 0)
+    tm.resolve_stop_cell(hero, CellData.new(Vector2i(1, 0), Enums.CellType.RETURN_TO_START))
+    assert_eq(signals_named(log, "returned_to_start_applied"), [["returned_to_start_applied", "HERO", null, null, null, null]], "UT-STEP-N07: 振り出しのシグナル")
+    tm.resolve_stop_cell(hero, CellData.new(Vector2i(1, 0), Enums.CellType.ROLL_AGAIN))
+    assert_eq(signals_named(log, "roll_again_granted"), [["roll_again_granted", "HERO", null, null, null, null]], "UT-STEP-N07: もう1回のシグナル")
+    var chest = CellData.new(Vector2i(1, 0), Enums.CellType.EVENT)
+    tm.resolve_stop_cell(hero, chest)
+    assert_eq(signals_named(log, "cell_event_triggered"), [["cell_event_triggered", chest, null, null, null, null]], "UT-STEP-N07: イベントのシグナル（マス）")
+    tm.resolve_stop_cell(hero, CellData.new(Vector2i(2, 0), Enums.CellType.EXIT))
+    assert_eq(signals_named(log, "stage_cleared"), [["stage_cleared", "STAGE_TEST", null, null, null, null]], "UT-STEP-N07: クリアのシグナル（ステージID）")
+
+## UT-STEP-N08: 振り出しに戻った先の魔女に捕まったときのシグナル
+func test_return_to_start_capture_signals() -> void:
+    var board = make_line_board(3)
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var earth = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(0, 0))
+    earth.is_burrowed = true
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    tm.setup_stage(board, [hero, earth], [witch], "STAGE_TEST")
+    var log = record_signals(tm, ["burrow_pass_succeeded", "game_over_triggered"])
+    var back = CellData.new(Vector2i(2, 0), Enums.CellType.RETURN_TO_START)
+    earth.current_coord = Vector2i(2, 0)
+    tm.resolve_stop_cell(earth, back)
+    assert_eq(log, [["burrow_pass_succeeded", "GIRL_EARTH", "WITCH_1", null, null, null]], "UT-STEP-N08: 潜行中ならやり過ごしのシグナルだけ")
+    hero.current_coord = Vector2i(2, 0)
+    tm.resolve_stop_cell(hero, back)
+    assert_eq(signals_named(log, "game_over_triggered").size(), 1, "UT-STEP-N08: 主人公はゲームオーバーのシグナル")

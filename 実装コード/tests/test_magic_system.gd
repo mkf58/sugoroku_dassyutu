@@ -30,6 +30,11 @@ func run_all() -> void:
     test_fire_defeats_stunned_witch()
     test_wind_witch_onto_water_trap()
     test_wind_into_stunned_witch_then_stun_ends()
+    test_fire_targets_living_witch_on_cell()
+    test_magic_signals()
+    test_magic_range_zero_and_one()
+    test_wind_and_earth_invalid_inputs()
+    test_magic_fails_on_none_element()
 
 ## UT-MAGIC-N01: 炎魔法による魔女撃破
 func test_fire_magic_defeats_witch() -> void:
@@ -607,3 +612,86 @@ func test_wind_into_stunned_witch_then_stun_ends() -> void:
     assert_true(fire_girl.is_alive, "UT-MAGIC-D04: その時点では無事")
     tm.end_turn_and_advance()
     assert_false(fire_girl.is_alive, "UT-MAGIC-D04: スタンが解けた瞬間に捕まる")
+
+## UT-MAGIC-N12: 炎は対象マスにいる生きた魔女を倒す（ほかの魔女・倒れている魔女は倒さない）。潜行中に詠唱すると地上に出る
+func test_fire_targets_living_witch_on_cell() -> void:
+    var board = make_line_board(6)
+    var tm = TurnManager.new()
+    var fire = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    fire.is_burrowed = true
+    var far = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(5, 0))
+    var near = EnemyData.new("WITCH_2", Enums.EnemyType.TRACKING, Vector2i(2, 0))
+    tm.setup_stage(board, [fire], [far, near], "STAGE_TEST")
+    var log = record_signals(tm, ["magic_executed"])
+    assert_true(tm.execute_magic("GIRL_FIRE", Enums.ElementType.FIRE, Vector2i(2, 0)), "UT-MAGIC-N12: 詠唱成功")
+    assert_false(near.is_alive, "UT-MAGIC-N12: 対象マスの魔女が倒れる")
+    assert_true(far.is_alive, "UT-MAGIC-N12: ほかの魔女は倒れない")
+    assert_false(fire.is_burrowed, "UT-MAGIC-N12: 詠唱した少女は地上に出る")
+    assert_eq(log, [["magic_executed", Enums.ElementType.FIRE, "GIRL_FIRE", Vector2i(2, 0), null, null]], "UT-MAGIC-N12: 魔法のシグナル（属性・詠唱者・対象マス）")
+    fire.has_acted = false
+    assert_false(tm.execute_magic("GIRL_FIRE", Enums.ElementType.FIRE, Vector2i(2, 0)), "UT-MAGIC-N12: 倒れている魔女のマスには撃てない")
+
+## UT-MAGIC-N13: 水・風・土の魔法のシグナル
+func test_magic_signals() -> void:
+    var board = make_line_board(6)
+    var tm = TurnManager.new()
+    var water = CharacterData.new("GIRL_WATER", "水の少女", Vector2i(0, 0))
+    var wind = CharacterData.new("GIRL_WIND", "風の少女", Vector2i(1, 0))
+    var earth = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(2, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(4, 0))
+    tm.setup_stage(board, [water, wind, earth], [witch], "STAGE_TEST")
+    var log = record_signals(tm, ["magic_executed"])
+    tm.execute_magic("GIRL_WATER", Enums.ElementType.WATER, Vector2i(3, 0))
+    tm.execute_wind("GIRL_WIND", "WITCH_1", Vector2i.RIGHT)
+    tm.execute_earth("GIRL_EARTH", "WITCH_1")
+    assert_eq(log, [
+        ["magic_executed", Enums.ElementType.WATER, "GIRL_WATER", Vector2i(3, 0), null, null],
+        ["magic_executed", Enums.ElementType.WIND, "GIRL_WIND", Vector2i(5, 0), null, null],
+        ["magic_executed", Enums.ElementType.EARTH, "GIRL_EARTH", Vector2i(5, 0), null, null],
+    ], "UT-MAGIC-N13: 水は設置マス、風は着地マス、土は対象のいるマスがシグナルに入る")
+
+## UT-MAGIC-B05: 射程0・1（射程0は自分のマスだけ。射程外のキャラは風の対象にならない）
+func test_magic_range_zero_and_one() -> void:
+    var board = make_line_board(6)
+    var tm = TurnManager.new()
+    var water = CharacterData.new("GIRL_WATER", "水の少女", Vector2i(2, 0))
+    var wind = CharacterData.new("GIRL_WIND", "風の少女", Vector2i(0, 0))
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(3, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(1, 0))
+    tm.setup_stage(board, [water, wind, hero], [witch], "STAGE_TEST")
+    tm.water_trap_range = 0
+    assert_eq(tm.get_water_trap_targets("GIRL_WATER"), [Vector2i(2, 0)] as Array[Vector2i], "UT-MAGIC-B05: 射程0は自分のマスだけ")
+    tm.wind_range = 1
+    var targets = tm.get_wind_targets("GIRL_WIND")
+    assert_true(targets.has("WITCH_1"), "UT-MAGIC-B05: 距離1の魔女は風の対象")
+    assert_false(targets.has("HERO"), "UT-MAGIC-B05: 距離3の主人公は風の対象外")
+    assert_false(targets.has("GIRL_WATER"), "UT-MAGIC-B05: 距離2の少女は風の対象外")
+
+## UT-MAGIC-E10: 風・土の対象と吹き飛びの計算に不正な入力を渡す
+func test_wind_and_earth_invalid_inputs() -> void:
+    var board = make_line_board(3)
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var wind = CharacterData.new("GIRL_WIND", "風の少女", Vector2i(1, 0))
+    tm.setup_stage(board, [hero, wind], [], "STAGE_TEST")
+    assert_true(tm.compute_wind_blow("NOBODY", Vector2i.RIGHT)["path"].is_empty(), "UT-MAGIC-E10: 未登録のユニットは吹き飛ばない")
+    assert_true(tm.compute_wind_blow("HERO", Vector2i(2, 0))["path"].is_empty(), "UT-MAGIC-E10: 上下左右以外の方向は吹き飛ばない")
+    assert_eq(tm.get_wind_targets("NOBODY"), [] as Array[String], "UT-MAGIC-E10: 未登録の詠唱者は風の対象なし")
+    assert_eq(tm.get_earth_targets("NOBODY"), [] as Array[String], "UT-MAGIC-E10: 未登録の詠唱者は土の対象なし")
+    # 盤面の外にいるユニットはその場から動かない
+    hero.current_coord = Vector2i(9, 9)
+    assert_eq(tm.compute_wind_blow("HERO", Vector2i.RIGHT)["path"], [Vector2i(9, 9)] as Array[Vector2i], "UT-MAGIC-E10: 盤面の外にいるユニットは動かない")
+    # 接続はあるが先のマスがない（データの不整合）ときは手前で止まる
+    hero.current_coord = Vector2i(0, 0)
+    board.get_cell(Vector2i(2, 0)).connections[Vector2i.RIGHT] = true
+    assert_eq(tm.compute_wind_blow("HERO", Vector2i.RIGHT)["to"], Vector2i(2, 0), "UT-MAGIC-E10: 先のマスがなければ止まる")
+    tm.board = null
+    assert_true(tm.compute_wind_blow("HERO", Vector2i.RIGHT)["path"].is_empty(), "UT-MAGIC-E10: 盤面なしは吹き飛ばない")
+
+## UT-MAGIC-E11: 属性なし（NONE）の魔法は詠唱できない
+func test_magic_fails_on_none_element() -> void:
+    var tm = TurnManager.new()
+    var girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    tm.setup_stage(make_line_board(2), [girl], [], "STAGE_TEST")
+    assert_false(tm.execute_magic("GIRL_FIRE", Enums.ElementType.NONE, Vector2i(1, 0)), "UT-MAGIC-E11: 属性なしは失敗")
+    assert_false(girl.has_acted, "UT-MAGIC-E11: 行動済みにならない")

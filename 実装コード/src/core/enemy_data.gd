@@ -17,10 +17,6 @@ func _init(p_id: String, p_type: Enums.EnemyType, p_coord: Vector2i) -> void:
     enemy_type = p_type
     initial_coord = p_coord
     current_coord = p_coord
-    is_alive = true
-    revive_turn_count = 0
-    stun_turns = 0
-    stun_immune_turns = 0
 
 ## 捕縛判定を持つ状態か（生存中かつスタンしていない）。スタン中の魔女は無害
 func is_dangerous() -> bool:

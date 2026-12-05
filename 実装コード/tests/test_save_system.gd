@@ -23,6 +23,13 @@ func run_all() -> void:
     test_new_game_data()
     test_new_game_overwrites_slot()
     test_summaries()
+    test_save_data_deep_copy()
+    test_new_game_saved_at_format()
+    test_load_version_1_file()
+    test_save_creates_directory()
+    test_save_to_unwritable_dir()
+    test_slot_scan_covers_all_slots()
+    test_latest_slot_prefers_newer_later_slot()
     _cleanup()
 
 func _cleanup() -> void:
@@ -191,4 +198,111 @@ func test_summaries() -> void:
     assert_not_null(s[1], "UT-SAVE-N07: スロット2はデータあり")
     assert_eq(s[1].next_stage_id, "STAGE_3", "UT-SAVE-N07: 内容一致")
     assert_null(s[2], "UT-SAVE-N07: スロット3は空")
+    _cleanup()
+
+## UT-SAVE-N09: 辞書変換は深いコピー（元のデータを後から書き換えても、変換した結果は変わらない）
+func test_save_data_deep_copy() -> void:
+    var d = _make_data()
+    d.inventory[0]["meta"] = {"found": 1}
+    d.progress_flags = {"room": {"door": false}}
+    d.clear_flags = {"STAGE_1": {"turns": 10}}
+    d.achievement_counters = {"deaths": {"GIRL_FIRE": 1}}
+    var dict = d.to_dict()
+    d.inventory[0]["meta"]["found"] = 9
+    d.progress_flags["room"]["door"] = true
+    d.clear_flags["STAGE_1"]["turns"] = 99
+    d.achievement_counters["deaths"]["GIRL_FIRE"] = 5
+    assert_eq(dict["inventory"][0]["meta"]["found"], 1, "UT-SAVE-N09: 所持品")
+    assert_eq(dict["story"]["progress_flags"]["room"]["door"], false, "UT-SAVE-N09: 進行フラグ")
+    assert_eq(dict["story"]["clear_flags"]["STAGE_1"]["turns"], 10, "UT-SAVE-N09: クリアフラグ")
+    assert_eq(dict["achievements"]["counters"]["deaths"]["GIRL_FIRE"], 1, "UT-SAVE-N09: 実績カウンタ")
+    var r = SaveData.from_dict(dict)
+    dict["inventory"][0]["meta"]["found"] = 7
+    dict["story"]["progress_flags"]["room"]["door"] = true
+    dict["story"]["clear_flags"]["STAGE_1"]["turns"] = 77
+    dict["achievements"]["counters"]["deaths"]["GIRL_FIRE"] = 7
+    assert_eq(r.inventory[0]["meta"]["found"], 1, "UT-SAVE-N09: 復元した所持品")
+    assert_eq(r.progress_flags["room"]["door"], false, "UT-SAVE-N09: 復元した進行フラグ")
+    assert_eq(r.clear_flags["STAGE_1"]["turns"], 10, "UT-SAVE-N09: 復元したクリアフラグ")
+    assert_eq(r.achievement_counters["deaths"]["GIRL_FIRE"], 1, "UT-SAVE-N09: 復元した実績カウンタ")
+
+## UT-SAVE-N10: 「はじめから」のセーブ日時は、端末の現在時刻を「YYYY-MM-DD HH:MM:SS」で記録する
+func test_new_game_saved_at_format() -> void:
+    var before = Time.get_datetime_string_from_system(false, true)
+    var d = SaveData.new_game("STAGE_1")
+    var after = Time.get_datetime_string_from_system(false, true)
+    assert_true(d.saved_at == before or d.saved_at == after, "UT-SAVE-N10: 現在時刻（%s）" % d.saved_at)
+    assert_eq(d.saved_at.length(), 19, "UT-SAVE-N10: 19文字")
+    assert_eq(d.saved_at.substr(10, 1), " ", "UT-SAVE-N10: 日付と時刻の間は空白")
+
+## UT-SAVE-B03: これまでのバージョン1のセーブファイルは読み込める
+func test_load_version_1_file() -> void:
+    DirAccess.make_dir_recursive_absolute(TEST_DIR)
+    var f = FileAccess.open(SaveManager.slot_path(1, TEST_DIR), FileAccess.WRITE)
+    f.store_string('{"version": 1, "saved_at": "2026-11-17 20:00:00", "next_stage_id": "STAGE_2"}')
+    f.close()
+    var d = SaveManager.load_slot(1, TEST_DIR)
+    assert_not_null(d, "UT-SAVE-B03: バージョン1は読み込める")
+    if d:
+        assert_eq(d.next_stage_id, "STAGE_2", "UT-SAVE-B03: 次ステージID")
+    _cleanup()
+
+## UT-SAVE-N11: 保存先のフォルダがなければ作って保存する
+func test_save_creates_directory() -> void:
+    var dir = TEST_DIR + "/new_dir"
+    SaveManager.delete_slot(1, dir)
+    SaveManager.delete_suspend(dir)
+    DirAccess.remove_absolute(dir)
+    assert_true(SaveManager.save_slot(1, _make_data(), dir), "UT-SAVE-N11: フォルダがなくてもスロットに保存できる")
+    assert_not_null(SaveManager.load_slot(1, dir), "UT-SAVE-N11: 保存したスロットを読める")
+    SaveManager.delete_slot(1, dir)
+    DirAccess.remove_absolute(dir)
+    var s = SuspendData.new()
+    s.stage_id = "STAGE_1"
+    assert_true(SaveManager.save_suspend(s, dir), "UT-SAVE-N11: フォルダがなくても中断データを保存できる")
+    assert_not_null(SaveManager.load_suspend(dir), "UT-SAVE-N11: 保存した中断データを読める")
+    SaveManager.delete_suspend(dir)
+    DirAccess.remove_absolute(dir)
+
+## UT-SAVE-E05: 書き込めない保存先（同じ名前のファイルがある）には保存できない
+func test_save_to_unwritable_dir() -> void:
+    DirAccess.make_dir_recursive_absolute(TEST_DIR)
+    var blocker = TEST_DIR + "/blocker"
+    var f = FileAccess.open(blocker, FileAccess.WRITE)
+    f.store_string("x")
+    f.close()
+    assert_false(SaveManager.save_slot(1, _make_data(), blocker), "UT-SAVE-E05: スロットの保存は失敗")
+    var s = SuspendData.new()
+    s.stage_id = "STAGE_1"
+    assert_false(SaveManager.save_suspend(s, blocker), "UT-SAVE-E05: 中断データの保存は失敗")
+    DirAccess.remove_absolute(blocker)
+
+## UT-SAVE-B04: セーブの有無・最新スロットは1〜3のすべてのスロットを見る。日時が同じなら若い番号
+func test_slot_scan_covers_all_slots() -> void:
+    _cleanup()
+    SaveManager.save_slot(3, _make_data(), TEST_DIR)
+    assert_true(SaveManager.has_any_save(TEST_DIR), "UT-SAVE-B04: スロット3だけでもセーブあり")
+    assert_eq(SaveManager.latest_slot(TEST_DIR), 3, "UT-SAVE-B04: スロット3だけなら最新は3")
+    var slots = SaveManager.list_slots(TEST_DIR)
+    assert_eq(slots.size(), 3, "UT-SAVE-B04: 一覧は3件")
+    assert_true(slots[0] == null and slots[1] == null and slots[2] != null, "UT-SAVE-B04: 一覧の3番目だけある")
+    _cleanup()
+    SaveManager.save_slot(1, _make_data(), TEST_DIR)
+    assert_true(SaveManager.has_any_save(TEST_DIR), "UT-SAVE-B04: スロット1だけでもセーブあり")
+    assert_eq(SaveManager.latest_slot(TEST_DIR), 1, "UT-SAVE-B04: スロット1だけなら最新は1")
+    assert_true(SaveManager.list_slots(TEST_DIR)[0] != null, "UT-SAVE-B04: 一覧の1番目がある")
+    SaveManager.save_slot(2, _make_data(), TEST_DIR)
+    assert_eq(SaveManager.latest_slot(TEST_DIR), 1, "UT-SAVE-B04: 日時が同じなら若い番号")
+    _cleanup()
+
+## UT-SAVE-N12: 後ろのスロットのほうが新しければ、そのスロットが最新
+func test_latest_slot_prefers_newer_later_slot() -> void:
+    _cleanup()
+    var old = _make_data()
+    old.saved_at = "2026-11-17 10:00:00"
+    var newer = _make_data()
+    newer.saved_at = "2026-11-17 12:00:00"
+    SaveManager.save_slot(1, old, TEST_DIR)
+    SaveManager.save_slot(3, newer, TEST_DIR)
+    assert_eq(SaveManager.latest_slot(TEST_DIR), 3, "UT-SAVE-N12: 新しいスロット3が最新")
     _cleanup()

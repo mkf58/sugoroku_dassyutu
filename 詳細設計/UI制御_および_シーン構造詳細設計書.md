@@ -176,7 +176,7 @@ func execute_all_enemies_simultaneous_move(move_plans: Array[Dictionary], on_fin
   - `change_to_main_game(stage_id: String = "", with_fade: bool = true) -> void`
   - `get_param(key: String, default_value = null) -> Variant`
   - `set_param(key: String, value: Variant) -> void`
-  - `has_save_data() -> bool`
+  - `has_save_data(dir: String = SaveManager.SAVE_DIR) -> bool`（dir はテスト用の保存先）
 
 ### 5.2 タイトル画面仕様 (`res://scenes/title_screen.tscn` / `res://src/ui/title_screen.gd`)
 - **ノード構成：**

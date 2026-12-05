@@ -20,6 +20,10 @@ func run_all() -> void:
     test_earth_stun_lasts_two_enemy_turns()
     test_girl_revive_onto_witch_decision()
     test_skipped_unit_consumes_turn()
+    test_setup_select_and_start_turn()
+    test_revive_returns_to_initial_coord()
+    test_unit_data_state_changes()
+    test_tick_revive_invalid_state()
 
 ## UT-TURN-N01: ターン進行と行動リセット
 func test_turn_advance_and_reselection() -> void:
@@ -388,3 +392,96 @@ func test_skipped_unit_consumes_turn() -> void:
     tm.end_turn_and_advance()
     assert_false(hero.has_acted, "UT-TURN-N11: 次のターンは行動できる")
     assert_true(tm.select_character("HERO"), "UT-TURN-N11: 次のターンは選択できる")
+
+## UT-TURN-N12: ステージ開始・ユニット選択・プレイヤーターン開始の状態とシグナル
+func test_setup_select_and_start_turn() -> void:
+    var tm = TurnManager.new()
+    assert_eq(tm.current_turn, 1, "UT-TURN-N12: 作った直後は1ターン目")
+    var board = make_line_board(3)
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(2, 0))
+    tm.setup_stage(board, [hero], [witch], "STAGE_1")
+    tm.current_turn = 5
+    var girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(1, 0))
+    tm.setup_stage(board, [girl], [], "STAGE_2")
+    assert_eq(tm.characters.keys(), ["GIRL_FIRE"], "UT-TURN-N12: 別ステージを始めると前のキャラは消える")
+    assert_true(tm.enemies.is_empty(), "UT-TURN-N12: 別ステージを始めると前の魔女は消える")
+    assert_eq(tm.current_turn, 1, "UT-TURN-N12: ターン数は1に戻る")
+
+    var log = record_signals(tm, ["unit_selected", "turn_changed"])
+    assert_true(tm.select_character("GIRL_FIRE"), "UT-TURN-N12: 選択成功")
+    assert_eq(tm.active_character_id, "GIRL_FIRE", "UT-TURN-N12: 選択中のキャラが記録される")
+    assert_eq(tm.current_phase, Enums.TurnPhase.PLAYER_ACTION_SELECT, "UT-TURN-N12: 行動選択へ進む")
+    assert_eq(log, [["unit_selected", "GIRL_FIRE", null, null, null, null]], "UT-TURN-N12: 選択のシグナル")
+    tm.current_phase = Enums.TurnPhase.ENEMY_THINKING
+    tm.start_player_turn()
+    assert_eq(tm.active_character_id, "", "UT-TURN-N12: ターン開始で選択が解除される")
+    assert_eq(tm.current_phase, Enums.TurnPhase.PLAYER_UNIT_SELECT, "UT-TURN-N12: ターン開始でユニット選択へ")
+    assert_eq(signals_named(log, "turn_changed"), [["turn_changed", 1, Enums.TurnPhase.PLAYER_UNIT_SELECT, null, null, null]], "UT-TURN-N12: ターン開始のシグナル（ターン数・状態）")
+
+## UT-TURN-N13: 復活したキャラ・魔女は初期位置に戻り、ターンは進む
+func test_revive_returns_to_initial_coord() -> void:
+    var board = make_line_board(5)
+    var tm = TurnManager.new()
+    var hero = CharacterData.new("HERO", "主人公", Vector2i(0, 0))
+    var girl = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(1, 0))
+    var witch = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(4, 0))
+    tm.setup_stage(board, [hero, girl], [witch], "STAGE_TEST")
+    girl.current_coord = Vector2i(3, 0)
+    girl.kill()
+    witch.current_coord = Vector2i(2, 0)
+    witch.defeat()
+    tm.end_turn_and_advance()
+    tm.end_turn_and_advance()
+    assert_true(witch.is_alive, "UT-TURN-N13: 魔女は2ターンで復活")
+    assert_eq(witch.current_coord, Vector2i(4, 0), "UT-TURN-N13: 魔女は初期位置で復活")
+    tm.end_turn_and_advance()
+    assert_true(girl.is_alive, "UT-TURN-N13: 少女は3ターンで復活")
+    assert_eq(girl.current_coord, Vector2i(1, 0), "UT-TURN-N13: 少女は初期位置で復活")
+    assert_eq(tm.current_turn, 4, "UT-TURN-N13: 魔女のいない初期位置で復活したときはターンが進む")
+
+## UT-TURN-N14: キャラ・魔女のデータの初期状態と状態変化
+func test_unit_data_state_changes() -> void:
+    var c = CharacterData.new("GIRL_EARTH", "土の少女", Vector2i(2, 3))
+    assert_eq([c.name, c.initial_coord, c.current_coord], ["土の少女", Vector2i(2, 3), Vector2i(2, 3)], "UT-TURN-N14: 名前・初期位置")
+    assert_eq([c.is_alive, c.has_acted, c.revive_turn_count, c.is_burrowed, c.is_skipped], [true, false, 0, false, false], "UT-TURN-N14: キャラの初期状態")
+    c.is_skipped = true
+    c.reset_turn_state()
+    assert_eq([c.is_skipped, c.has_acted], [false, true], "UT-TURN-N14: 1回休みはターン開始で行動済みになり、休みは解ける")
+    c.reset_turn_state()
+    assert_false(c.has_acted, "UT-TURN-N14: 次のターンは行動できる")
+    c.is_burrowed = true
+    c.kill()
+    assert_eq([c.is_alive, c.is_burrowed, c.revive_turn_count], [false, false, 3], "UT-TURN-N14: 倒されると潜行は解け、復活まで3")
+    c.has_acted = true
+    c.revive_turn_count = 1
+    assert_true(c.tick_revive(), "UT-TURN-N14: 復活")
+    assert_false(c.has_acted, "UT-TURN-N14: 復活したキャラは未行動")
+
+    var e = EnemyData.new("WITCH_1", Enums.EnemyType.PATROL, Vector2i(4, 5))
+    assert_eq([e.enemy_type, e.initial_coord, e.current_coord], [Enums.EnemyType.PATROL, Vector2i(4, 5), Vector2i(4, 5)], "UT-TURN-N14: 魔女の種類・初期位置")
+    assert_eq([e.is_alive, e.revive_turn_count, e.patrol_index, e.stun_turns, e.stun_immune_turns], [true, 0, 0, 0, 0], "UT-TURN-N14: 魔女の初期状態")
+    e.stun_turns = 1
+    e.stun_immune_turns = 1
+    e.defeat()
+    assert_eq([e.is_alive, e.revive_turn_count, e.stun_turns, e.stun_immune_turns], [false, 2, 0, 0], "UT-TURN-N14: 倒されるとスタンと再スタン不可は消え、復活まで2")
+
+## UT-TURN-E05: 復活カウントがおかしい状態では復活処理をしない
+func test_tick_revive_invalid_state() -> void:
+    var c = CharacterData.new("GIRL_FIRE", "炎の少女", Vector2i(0, 0))
+    c.is_alive = false
+    c.revive_turn_count = 0
+    assert_false(c.tick_revive(), "UT-TURN-E05: 倒れていて復活カウント0のキャラは復活しない")
+    assert_eq([c.is_alive, c.revive_turn_count], [false, 0], "UT-TURN-E05: キャラの状態は変わらない")
+    var alive = CharacterData.new("GIRL_WIND", "風の少女", Vector2i(0, 0))
+    alive.revive_turn_count = 2
+    assert_false(alive.tick_revive(), "UT-TURN-E05: 生きているキャラは復活処理しない")
+    assert_eq(alive.revive_turn_count, 2, "UT-TURN-E05: 生きているキャラのカウントは減らない")
+    var e = EnemyData.new("WITCH_1", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    e.is_alive = false
+    assert_false(e.tick_revive(), "UT-TURN-E05: 倒れていて復活カウント0の魔女は復活しない")
+    assert_false(e.is_alive, "UT-TURN-E05: 魔女は倒れたまま")
+    var e2 = EnemyData.new("WITCH_2", Enums.EnemyType.TRACKING, Vector2i(0, 0))
+    e2.revive_turn_count = 2
+    assert_false(e2.tick_revive(), "UT-TURN-E05: 生きている魔女は復活処理しない")
+    assert_eq(e2.revive_turn_count, 2, "UT-TURN-E05: 生きている魔女のカウントは減らない")
